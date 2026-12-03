@@ -26,6 +26,12 @@ async function setup(emailVerified: boolean) {
     accountId: user.id,
     password: "hash",
   });
+  // Whoever held the unproven password could have attached their own Google.
+  await internalAdapter.linkAccount({
+    userId: user.id,
+    providerId: "google",
+    accountId: "squatter",
+  });
   await internalAdapter.linkAccount({
     userId: user.id,
     providerId: "google-search-console",
@@ -35,7 +41,7 @@ async function setup(emailVerified: boolean) {
   return { ctx: { context }, internalAdapter, userId: user.id };
 }
 
-it("drops the password and sessions of an account nobody confirmed, keeping its data grants", async () => {
+it("drops the password, Google sign-in and sessions of an account nobody confirmed, keeping its data grants", async () => {
   const { ctx, internalAdapter, userId } = await setup(false);
 
   await dropUnprovenCredentials(ctx, userId);
@@ -52,6 +58,6 @@ it("leaves a confirmed account alone", async () => {
 
   await dropUnprovenCredentials(ctx, userId);
 
-  expect(await internalAdapter.findAccounts(userId)).toHaveLength(2);
+  expect(await internalAdapter.findAccounts(userId)).toHaveLength(3);
   expect(await internalAdapter.listSessions(userId)).toHaveLength(1);
 });

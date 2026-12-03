@@ -6,6 +6,7 @@ import { seedMeasurementRun } from "@/server/features/ai-visibility/services/aiM
 import { OpportunityRepository } from "@/server/features/opportunities/repositories/OpportunityRepository";
 import { SpendService } from "@/server/features/spend/services/SpendService";
 import { SpendLimitRefusal } from "@/server/features/spend/types";
+import { setWorkspaceMode } from "@/server/features/workspace/credentials";
 import { readPages } from "@/server/lib/scrape";
 import { readPageText } from "./pageReader";
 import {
@@ -16,9 +17,6 @@ import { analyseSourcePage } from "./SourcePageAnalysisService";
 
 vi.mock("@/server/lib/scrape", () => ({ readPages: vi.fn() }));
 vi.mock("./pageReader", () => ({ readPageText: vi.fn() }));
-vi.mock("@/server/features/workspace/researchSpend", () => ({
-  withResearchAdmission: (_customer: unknown, work: () => unknown) => work(),
-}));
 
 const { testDb } = await vi.hoisted(async () => {
   const { createAiVisibilityTestDb } =
@@ -216,5 +214,25 @@ describe("source page analysis", () => {
         "Dated fact to check",
       ]),
     );
+  });
+
+  it("charges a trial for the reading and refuses one that will not fit", async () => {
+    await setWorkspaceMode("organization", "trial");
+    await run();
+    const spent = async () => {
+      const { rows } = await testDb.client.execute(
+        "SELECT trial_spent_usd AS spent FROM workspace_settings",
+      );
+      return Number(rows[0]?.spent);
+    };
+    expect(await spent()).toBeCloseTo(0.004, 5);
+
+    await testDb.client.execute(
+      "UPDATE workspace_settings SET trial_spent_usd = 1.96",
+    );
+    await expect(run({ refresh: true })).rejects.toMatchObject({
+      code: "TRIAL_ENDED",
+    });
+    expect(readPageText).toHaveBeenCalledTimes(1);
   });
 });

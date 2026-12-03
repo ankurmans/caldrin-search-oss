@@ -4,6 +4,9 @@ import { ContentRefusal } from "../rules/contentRefusal";
 import { draftBrandVoiceGuide } from "./brandVoice";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
+vi.mock("@/server/features/workspace/trial", () => ({
+  reserveTrialSpend: async () => async () => {},
+}));
 
 const {
   generateText,

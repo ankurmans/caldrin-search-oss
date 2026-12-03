@@ -66,6 +66,8 @@ const PUBLIC_ORIGIN_KEY = "sam-public-origin";
 // bundle, which costs the same heap we're protecting.
 const SAM_COMPACT_AFTER_TOKENS = 120_000;
 const SAM_MAX_INPUT_TOKENS = 160_000;
+// A summary aims at a fifth of what it replaces; reasoning shares the cap.
+const SAM_SUMMARY_MAX_OUTPUT_TOKENS = 16_000;
 
 const INTERRUPTED_TURN_NOTICE =
   "That reply was cut off before it finished — the work got too big to complete in one go. Everything above is saved. Ask again for a narrower slice (fewer keywords, competitors, or pages), or tell me where to pick up.";
@@ -204,11 +206,24 @@ export class SamChatAgent extends Think {
   }
 
   // Compaction summaries run outside the step loop (so outside onStepFinish),
-  // on the smart model; their cost joins the turn's total.
+  // on the smart model; their cost joins the turn's total. They also run as a
+  // message is appended, before beforeTurn can refuse it, so they check for
+  // themselves that this session may spend on a model. An empty summary leaves
+  // the history as it is.
   private async summarizeForCompaction(prompt: string): Promise<string> {
+    const allowed = await withPgClient(async () => {
+      const ctx = await this.loadSamContext();
+      if (!ctx) return false;
+      const mode = await getWorkspaceMode(ctx.project.organizationId, {
+        fresh: true,
+      });
+      return mode !== "trial" && (await this.currentRole(ctx)) !== null;
+    });
+    if (!allowed) return "";
     const result = await generateText({
       model: this.buildModel("smart"),
       prompt,
+      maxOutputTokens: SAM_SUMMARY_MAX_OUTPUT_TOKENS,
     });
     this.recordSpend(llmCostUsd(result));
     this.telemetry.compaction();
@@ -280,6 +295,30 @@ export class SamChatAgent extends Think {
     return { model: staticAssistantModel(text) };
   }
 
+  // The role the session's user has on its project now, or null once access is
+  // gone. Delegated/self-host orgs have no member rows — implicit owner. With
+  // real accounts (hosted and password modes) a missing member row means the
+  // user was removed from the workspace; fail closed instead of letting the
+  // open socket keep owner-level tools (WebSockets authorize at connect time
+  // only, so this per-turn check is what actually revokes a removed member's
+  // chat).
+  private async currentRole({ row, project }: SamContext) {
+    const membership = await AuthRepository.getMembership(
+      row.userId,
+      project.organizationId,
+    );
+    if (!membership) return (await usesBetterAuthServer()) ? null : "owner";
+    const allowed = await getAllowedProjectIds(
+      row.userId,
+      project.organizationId,
+      membership.role,
+    );
+    return canAccessProject(allowed, project.id) &&
+      !isClientGuest(membership.role)
+      ? membership.role
+      : null;
+  }
+
   async beforeTurn(turnCtx: TurnContext): Promise<TurnConfig> {
     const turn = this.telemetry.beginTurn(turnCtx.continuation);
     return withPgClient(async (): Promise<TurnConfig> => {
@@ -309,32 +348,8 @@ export class SamChatAgent extends Think {
           "Reconnect to this chat before sending a message.",
         );
       }
-      // Delegated/self-host orgs have no member rows — implicit owner. With
-      // real accounts (hosted and password modes) a missing member row means the
-      // user was removed from the workspace; fail closed instead of letting
-      // the open socket keep owner-level tools (WebSockets authorize at
-      // connect time only, so this per-turn check is what actually revokes a
-      // removed member's chat).
-      const membership = await AuthRepository.getMembership(
-        ctx.row.userId,
-        organizationId,
-      );
-      const projectRevoked =
-        membership &&
-        !canAccessProject(
-          await getAllowedProjectIds(
-            ctx.row.userId,
-            organizationId,
-            membership.role,
-          ),
-          ctx.project.id,
-        );
-      if (
-        projectRevoked ||
-        (membership
-          ? isClientGuest(membership.role)
-          : await usesBetterAuthServer())
-      ) {
+      const role = await this.currentRole(ctx);
+      if (role === null) {
         turn.refusal = "no_access";
         return this.refusalTurn(
           "You no longer have access to this project, so I can't continue this chat.",
@@ -344,7 +359,7 @@ export class SamChatAgent extends Think {
         userId: ctx.row.userId,
         userEmail: ctx.userEmail,
         organizationId,
-        role: membership?.role ?? "owner",
+        role,
         baseUrl,
         clientId: null,
         scopes: [MCP_SCOPE],

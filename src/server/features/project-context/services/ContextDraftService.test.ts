@@ -6,6 +6,9 @@ import {
 } from "./ContextDraftService";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
+vi.mock("@/server/features/workspace/trial", () => ({
+  reserveTrialSpend: async () => async () => {},
+}));
 
 const { generateText, getProject } = vi.hoisted(() => ({
   generateText: vi.fn(),

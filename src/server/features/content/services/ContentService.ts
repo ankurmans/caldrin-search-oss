@@ -110,6 +110,10 @@ async function createBriefAndDraft(
       brief,
       store,
       await ProjectContextService.getProjectContext(scope.projectId),
+      {
+        organizationId: scope.organizationId,
+        estimatedUsd: estimate.estimatedUsd,
+      },
     ));
     await SpendService.recordCost(scope, {
       provider: "llm",

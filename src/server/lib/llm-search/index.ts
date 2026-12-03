@@ -1,8 +1,6 @@
-import {
-  assertTrialBudget,
-  recordTrialSpend,
-} from "@/server/features/workspace/trial";
+import { reserveTrialSpend } from "@/server/features/workspace/trial";
 import type { CustomerContext } from "@/server/lib/customer-context";
+import { AppError } from "@/server/lib/errors";
 import { getModelProviderKey } from "@/server/lib/provider-access";
 import { askAnthropic } from "./anthropic";
 import { askGemini } from "./gemini";
@@ -41,10 +39,28 @@ export async function askSearchEngine(
   >,
 ): Promise<SearchAnswer> {
   const { provider, model, ask } = ENGINES[engine];
-  const apiKey = await getModelProviderKey(provider);
   const estimate = ESTIMATED_ANSWER_USD[engine];
-  await assertTrialBudget(customer.organizationId, estimate);
-  const answer = await ask({ ...input, apiKey, model });
-  await recordTrialSpend(customer.organizationId, estimate);
+  const settleTrial = await reserveTrialSpend(
+    customer.organizationId,
+    estimate,
+  );
+  // Read after the hold: a trial that ends in between must not leave this
+  // call with the deployment's key and nothing held against it.
+  const apiKey = await getModelProviderKey(provider).catch(
+    async (error: unknown) => {
+      await settleTrial(0);
+      throw error;
+    },
+  );
+  const answer = await ask({ ...input, apiKey, model }).catch(
+    async (error: unknown) => {
+      // A refused request costs nothing; a lost or unreadable reply may.
+      const billed =
+        !(error instanceof AppError) || error.code === "UPSTREAM_UNAVAILABLE";
+      await settleTrial(billed ? estimate : 0);
+      throw error;
+    },
+  );
+  await settleTrial(estimate);
   return answer;
 }

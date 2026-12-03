@@ -4,10 +4,13 @@ import { ProjectContextRepository } from "@/server/features/project-context/repo
 import { ProjectService } from "@/server/features/projects/services/ProjectService";
 import { SpendService } from "@/server/features/spend/services/SpendService";
 import {
+  isTrialRefusal,
+  meterModelCall,
+} from "@/server/features/workspace/researchSpend";
+import {
   buildChatAgentModel,
   requireOpenRouterAccess,
 } from "@/server/lib/openrouter";
-import { llmCostUsd } from "@/server/lib/llmCost";
 import { readSite } from "@/server/lib/scrape";
 import { ownBrandName } from "@/shared/ai-visibility";
 import type { ProjectContextSectionKey } from "@/types/schemas/projectContext";
@@ -99,36 +102,45 @@ async function draft(
   let drafted: Record<string, string>;
   let costUsd = 0;
   try {
-    const result = await generateText({
-      model: buildChatAgentModel(
-        await requireOpenRouterAccess(),
-        undefined,
-        "smart",
-      ),
-      output: Output.object({ schema }),
-      maxOutputTokens: 4000,
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(90_000),
-      system: `${SYSTEM}\nFields:\n${fields.map((field) => FIELD_GUIDE[field]).join("\n")}`,
-      prompt: JSON.stringify({
-        brand: ownBrandName(project),
-        domain: project.domain,
-        ownerNotes: notes,
-        saved: saved.map(({ key, content }) => ({
-          key,
-          content: content.slice(0, FIELD_MAX_CHARS),
-        })),
-        competitors: competitors.map(({ name, domain }) => ({ name, domain })),
-        websitePages: site.pages.map((page) => ({
-          url: page.url,
-          title: page.title,
-          text: page.text.slice(0, MAX_CHARS_PER_PAGE),
-        })),
-      }),
-    });
-    drafted = z.record(z.string(), z.string()).parse(result.output);
-    costUsd = llmCostUsd(result);
+    const metered = await meterModelCall(
+      scope.organizationId,
+      estimate.estimatedUsd,
+      async () =>
+        generateText({
+          model: buildChatAgentModel(
+            await requireOpenRouterAccess(),
+            undefined,
+            "smart",
+          ),
+          output: Output.object({ schema }),
+          maxOutputTokens: 4000,
+          maxRetries: 1,
+          abortSignal: AbortSignal.timeout(90_000),
+          system: `${SYSTEM}\nFields:\n${fields.map((field) => FIELD_GUIDE[field]).join("\n")}`,
+          prompt: JSON.stringify({
+            brand: ownBrandName(project),
+            domain: project.domain,
+            ownerNotes: notes,
+            saved: saved.map(({ key, content }) => ({
+              key,
+              content: content.slice(0, FIELD_MAX_CHARS),
+            })),
+            competitors: competitors.map(({ name, domain }) => ({
+              name,
+              domain,
+            })),
+            websitePages: site.pages.map((page) => ({
+              url: page.url,
+              title: page.title,
+              text: page.text.slice(0, MAX_CHARS_PER_PAGE),
+            })),
+          }),
+        }),
+    );
+    costUsd = metered.costUsd;
+    drafted = z.record(z.string(), z.string()).parse(metered.result.output);
   } catch (error) {
+    if (isTrialRefusal(error)) throw error;
     const detail = error instanceof Error ? error.message.slice(0, 200) : "";
     throw new ContextDraftRefusal(
       error instanceof Error && error.message.includes("AI provider")

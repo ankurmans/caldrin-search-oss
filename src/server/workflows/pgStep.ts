@@ -1,5 +1,6 @@
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { withPgClient } from "@/db";
+import { runInWorkspace } from "@/server/lib/workspace-scope";
 
 /**
  * `step.do` with a request-scoped Postgres client active inside the step body.
@@ -26,4 +27,33 @@ export function pgStep<T extends Rpc.Serializable<T>>(
   return config
     ? step.do(name, config, () => withPgClient(fn))
     : step.do(name, () => withPgClient(fn));
+}
+
+/**
+ * The engine's `step`, with every step body running as the workspace. Step
+ * bodies do not inherit the `AsyncLocalStorage` scope opened around `run()`,
+ * and provider key lookups read an absent scope as the deployment's own work.
+ * A workflow that spends provider money must pass this on, never the raw step.
+ */
+export function workspaceStep(
+  step: WorkflowStep,
+  organizationId: string,
+): WorkflowStep {
+  const scoped =
+    <T>(fn: () => Promise<T>) =>
+    () =>
+      runInWorkspace(organizationId, fn);
+  return {
+    do: <T extends Rpc.Serializable<T>>(
+      name: string,
+      second: WorkflowStepConfig | (() => Promise<T>),
+      third?: () => Promise<T>,
+    ) =>
+      typeof second === "function"
+        ? step.do(name, scoped(second))
+        : step.do(name, second, scoped(third!)),
+    sleep: (name, duration) => step.sleep(name, duration),
+    sleepUntil: (name, timestamp) => step.sleepUntil(name, timestamp),
+    waitForEvent: (name, options) => step.waitForEvent(name, options),
+  };
 }

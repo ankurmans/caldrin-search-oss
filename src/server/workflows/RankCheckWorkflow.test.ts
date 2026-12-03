@@ -41,7 +41,11 @@ vi.mock("@/server/workflows/rankCheckRetries", () => ({
   READ_WINDOW_MS: 0,
   retryRankChecks: vi.fn(),
 }));
+vi.mock("@/server/lib/provider-access", () => ({
+  getDataforseoFetch: vi.fn(),
+}));
 vi.mock("@/server/workflows/pgStep", () => ({
+  workspaceStep: (step: unknown) => step,
   // Like the engine, run() gets a rebuilt Error, never the thrown object.
   pgStep: async (
     _step: unknown,

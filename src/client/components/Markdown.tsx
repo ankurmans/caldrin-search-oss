@@ -16,7 +16,9 @@ type Props = {
  * no-ops — every block element is styled here instead.
  *
  * Anchor URLs are sanitized to http(s) only — LLMs can be coaxed into
- * emitting `javascript:` payloads.
+ * emitting `javascript:` payloads. Images are never loaded: a model can also be
+ * coaxed into putting private data in an image URL, which the browser would
+ * request without a click.
  */
 export function Markdown({ children, className }: Props) {
   return (
@@ -77,6 +79,11 @@ export const MARKDOWN_COMPONENTS = {
     <li className="leading-relaxed">{children}</li>
   ),
   a: SafeAnchor,
+  img: ({ alt }: { alt?: string }) => (
+    <span className="text-muted-foreground">
+      {alt ? `[Image: ${alt}]` : "[Image]"}
+    </span>
+  ),
   strong: ({ children }: { children?: ReactNode }) => (
     <strong className="font-semibold">{children}</strong>
   ),

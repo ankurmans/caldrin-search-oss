@@ -267,4 +267,23 @@ describe("reusing a PostHog key", () => {
       ),
     ).rejects.toThrow("Paste a PostHog personal API key");
   });
+
+  it("makes a project-limited teammate paste a key rather than aim a borrowed one", async () => {
+    await connect();
+    await testDb.client.execute(
+      "INSERT INTO projects (id, organization_id, name, domain) VALUES ('sibling', 'organization', 'Sibling', 'sibling.test')",
+    );
+    const both = ["project", "sibling"];
+
+    await expect(
+      createPosthogConnector(
+        "sibling",
+        { label: "Other client", posthogProjectId: "999" },
+        both,
+      ),
+    ).rejects.toThrow("Paste a PostHog personal API key");
+    // Only the first connect reached PostHog.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await reusablePosthogKey("sibling", both)).toBeNull();
+  });
 });

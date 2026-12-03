@@ -11,7 +11,7 @@ import {
   prepareLocalCheck,
   searchLocalPoints,
 } from "@/server/features/local-seo/services/localSeoCollection";
-import { pgStep } from "./pgStep";
+import { pgStep, workspaceStep } from "./pgStep";
 import { describeError } from "@/server/lib/errors";
 
 type LocalRankPayload = {
@@ -31,8 +31,9 @@ export class LocalRankWorkflow extends WorkflowEntrypoint<
   LocalRankPayload
 > {
   async run(event: WorkflowEvent<LocalRankPayload>, engineStep: WorkflowStep) {
-    return runInWorkspace(event.payload.customer.organizationId, () =>
-      this.runScoped(event, engineStep),
+    const { organizationId } = event.payload.customer;
+    return runInWorkspace(organizationId, () =>
+      this.runScoped(event, workspaceStep(engineStep, organizationId)),
     );
   }
 

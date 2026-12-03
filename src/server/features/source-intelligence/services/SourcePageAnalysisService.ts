@@ -1,6 +1,7 @@
 import { SpendService } from "@/server/features/spend/services/SpendService";
 import type { SpendScope } from "@/server/features/spend/types";
-import { withResearchAdmission } from "@/server/features/workspace/researchSpend";
+import { modelMayHaveBilled } from "@/server/features/workspace/researchSpend";
+import { reserveTrialSpend } from "@/server/features/workspace/trial";
 import type { CustomerContext } from "@/server/lib/customer-context";
 import { readPages } from "@/server/lib/scrape";
 import {
@@ -32,6 +33,41 @@ type AnalyseResult =
       existing: SourcePageAnalysis | null;
     }
   | { status: "done"; analysis: SourcePageAnalysis; costUsd: number };
+
+/** The paid part of a reading, held against a trial's budget while it runs. */
+async function readAndDescribe(organizationId: string, url: string) {
+  const settle = await reserveTrialSpend(
+    organizationId,
+    PAGE_READING_ESTIMATED_USD,
+  );
+  const usage: RenderUsage = { cloudflareAttempts: 0, tinyfishCredits: 0 };
+  let modelUsd = 0;
+  const totalUsd = () =>
+    modelUsd + usage.tinyfishCredits * TINYFISH_USD_PER_CREDIT;
+  try {
+    const read = await readPages([url], 1, usage, MAX_PAGE_CHARS);
+    const page = read.pages[0];
+    if (!page)
+      throw new SourceActionRefusal(
+        "This page could not be read. It may block automated readers or need a login.",
+      );
+    const result = await readPageText({
+      title: page.title,
+      text: page.text.slice(0, MAX_PAGE_CHARS),
+    }).catch((error: unknown) => {
+      if (modelMayHaveBilled(error)) modelUsd = PAGE_READING_ESTIMATED_USD;
+      throw new SourceActionRefusal(
+        error instanceof Error && error.message.includes("AI provider")
+          ? error.message
+          : "The AI provider could not read this page. Check your key in Settings.",
+      );
+    });
+    modelUsd = result.costUsd;
+    return { page, reading: result.reading, totalCostUsd: totalUsd() };
+  } finally {
+    await settle(totalUsd());
+  }
+}
 
 /**
  * Reads one source page and describes it. Only pages that appeared in this
@@ -78,36 +114,15 @@ export async function analyseSourcePage(
     provider: "llm",
     operation: "source_page_analysis",
   });
-  const usage: RenderUsage = { cloudflareAttempts: 0, tinyfishCredits: 0 };
-  const { page, reading, costUsd } = await withResearchAdmission(
-    customer,
-    async () => {
-      const read = await readPages([input.url], 1, usage, MAX_PAGE_CHARS);
-      const first = read.pages[0];
-      if (!first)
-        throw new SourceActionRefusal(
-          "This page could not be read. It may block automated readers or need a login.",
-        );
-      const result = await readPageText({
-        title: first.title,
-        text: first.text.slice(0, MAX_PAGE_CHARS),
-      }).catch((error: unknown) => {
-        throw new SourceActionRefusal(
-          error instanceof Error && error.message.includes("AI provider")
-            ? error.message
-            : "The AI provider could not read this page. Check your key in Settings.",
-        );
-      });
-      return { page: first, ...result };
-    },
+  const { page, reading, totalCostUsd } = await readAndDescribe(
+    customer.organizationId,
+    input.url,
   );
 
   const brands = await repo.brands(projectId);
   const own = brands.filter((b) => b.own);
   const competitors = brands.filter((b) => !b.own);
   const namesBrand = findMentions(page.text, own).length > 0;
-  const totalCostUsd =
-    costUsd + usage.tinyfishCredits * TINYFISH_USD_PER_CREDIT;
   await SourcePageAnalysisRepository.replace(
     {
       id: crypto.randomUUID(),

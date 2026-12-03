@@ -54,6 +54,7 @@ export const getAiCrawlerActivity = createServerFn({ method: "POST" })
     getCrawlerActivity(
       { ...data, projectId: context.projectId },
       context.project.domain,
+      context.allowedProjectIds ?? null,
     ),
   );
 

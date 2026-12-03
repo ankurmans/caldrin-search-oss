@@ -4,6 +4,8 @@ import {
   ingestServerEvents,
 } from "./attributionApiIngest";
 import { drainAttribution } from "./attributionDrain";
+import { drainPendingProjects } from "./attributionReprocess";
+import { AttributionIdentityRepository as identity } from "../repositories/AttributionIdentityRepository";
 import { getAttributionOverview } from "./attributionReports";
 import { AttributionLedgerRepository as ledger } from "../repositories/AttributionLedgerRepository";
 
@@ -76,6 +78,40 @@ describe("events that arrive out of order", () => {
     await sendVisits([visit(1)]);
 
     expect(await paidRevenue()).toEqual([{ currency: "USD", minor: 1000 }]);
+  });
+});
+
+describe("the scheduled drain", () => {
+  it("keeps what it finished and moves on to other projects when one event keeps failing", async () => {
+    await testDb.client.execute(
+      "INSERT INTO projects (id, organization_id, name, domain) VALUES ('project-b', 'organization', 'B', 'b.test')",
+    );
+    // null breaks every event; afterwards only the named identity.
+    let poison: string | null = null;
+    const findNodes = identity.findNodes;
+    vi.spyOn(identity, "findNodes").mockImplementation((projectId, keys) => {
+      if (keys.some((k) => poison === null || k.value === poison))
+        throw new Error("derive failed");
+      return findNodes(projectId, keys);
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Nothing derives while these arrive, so all of them stay queued.
+    for (const [project, n] of [
+      ["project", 1],
+      ["project", 2],
+      ["project-b", 3],
+    ] as const) {
+      vi.setSystemTime(Date.now() + 1000);
+      await expect(ingestServerEvents(project, [signup(n)])).rejects.toThrow();
+    }
+    vi.useRealTimers();
+
+    poison = "u-2";
+    await drainPendingProjects();
+
+    expect(await ledger.countPending("project")).toBe(1);
+    expect(await ledger.countPending("project-b")).toBe(0);
   });
 });
 

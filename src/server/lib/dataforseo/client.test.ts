@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { assertTrialBudgetMock, recordTrialSpendMock } = vi.hoisted(() => ({
-  assertTrialBudgetMock: vi.fn(),
-  recordTrialSpendMock: vi.fn(),
+const { reserveTrialSpendMock, settleTrialMock } = vi.hoisted(() => ({
+  reserveTrialSpendMock: vi.fn(),
+  settleTrialMock: vi.fn(),
 }));
 
 vi.mock("cloudflare:workers", () => ({
@@ -11,8 +11,7 @@ vi.mock("cloudflare:workers", () => ({
 }));
 
 vi.mock("@/server/features/workspace/trial", () => ({
-  assertTrialBudget: assertTrialBudgetMock,
-  recordTrialSpend: recordTrialSpendMock,
+  reserveTrialSpend: reserveTrialSpendMock,
 }));
 
 vi.mock("@/server/lib/posthog", () => ({
@@ -112,27 +111,26 @@ function mockDataforseoResult(costUsd: number) {
 }
 
 beforeEach(() => {
-  assertTrialBudgetMock.mockResolvedValue(undefined);
-  recordTrialSpendMock.mockResolvedValue(undefined);
+  reserveTrialSpendMock.mockResolvedValue(settleTrialMock);
 });
 
 describe("meterDataforseoCall", () => {
-  it("checks the estimate first, then records what DataForSEO billed", async () => {
+  it("holds the estimate first, then settles to what DataForSEO billed", async () => {
     mockDataforseoResult(RAW_COST);
 
     const result =
       await createDataforseoClient(customer).backlinks.summary(backlinksInput);
 
     expect(result).toEqual({ rank: 42 });
-    expect(assertTrialBudgetMock).toHaveBeenCalledWith(
+    expect(reserveTrialSpendMock).toHaveBeenCalledWith(
       "org_123",
       dataforseoPricing.backlinks.summary(backlinksInput),
     );
-    expect(recordTrialSpendMock).toHaveBeenCalledWith("org_123", RAW_COST);
+    expect(settleTrialMock).toHaveBeenCalledWith(RAW_COST);
   });
 
   it("never calls the provider when the trial budget is spent", async () => {
-    assertTrialBudgetMock.mockRejectedValue(new AppError("TRIAL_ENDED"));
+    reserveTrialSpendMock.mockRejectedValue(new AppError("TRIAL_ENDED"));
     mockDataforseoResult(RAW_COST);
 
     await expect(
@@ -140,7 +138,6 @@ describe("meterDataforseoCall", () => {
     ).rejects.toMatchObject({ code: "TRIAL_ENDED" });
 
     expect(fetchBacklinksSummary).not.toHaveBeenCalled();
-    expect(recordTrialSpendMock).not.toHaveBeenCalled();
   });
 
   it("records a charged task failure at its cost before rethrowing", async () => {
@@ -155,7 +152,7 @@ describe("meterDataforseoCall", () => {
       createDataforseoClient(customer).backlinks.summary(backlinksInput),
     ).rejects.toThrow("DataForSEO task failed");
 
-    expect(recordTrialSpendMock).toHaveBeenCalledWith("org_123", RAW_COST);
+    expect(settleTrialMock).toHaveBeenCalledWith(RAW_COST);
   });
 
   it("records nothing for an unbilled invalid-field failure, logs the field but not its value, and throws VALIDATION_ERROR", async () => {
@@ -172,7 +169,7 @@ describe("meterDataforseoCall", () => {
       createDataforseoClient(customer).backlinks.summary(backlinksInput),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
 
-    expect(recordTrialSpendMock).toHaveBeenCalledWith("org_123", 0);
+    expect(settleTrialMock).toHaveBeenCalledWith(0);
     expect(warn).toHaveBeenCalledWith("dataforseo.invalid-field", {
       event: "dataforseo.invalid-field",
       path: "/v3/backlinks/summary/live",
@@ -183,14 +180,14 @@ describe("meterDataforseoCall", () => {
 
   it("records nothing when the provider call fails before billing", async () => {
     vi.mocked(fetchBacklinksSummary).mockRejectedValue(
-      new AppError("UPSTREAM_UNAVAILABLE", "DataForSEO timed out"),
+      new AppError("RATE_LIMITED", "DataForSEO is busy"),
     );
 
     await expect(
       createDataforseoClient(customer).backlinks.summary(backlinksInput),
-    ).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
 
-    expect(recordTrialSpendMock).toHaveBeenCalledWith("org_123", 0);
+    expect(settleTrialMock).toHaveBeenCalledWith(0);
   });
 });
 
@@ -219,19 +216,19 @@ describe("AI visibility queued posts", () => {
       await createDataforseoClient(customer).aiSearch.trackingTaskPost(input);
 
     expect(posted).toEqual(data);
-    expect(recordTrialSpendMock).toHaveBeenCalledWith("org_123", 0.0022);
+    expect(settleTrialMock).toHaveBeenCalledWith(0.0022);
   });
 
   it("records nothing when the post fails", async () => {
     vi.mocked(postAiTrackingTasks).mockRejectedValue(
-      new AppError("UPSTREAM_UNAVAILABLE"),
+      new AppError("RATE_LIMITED"),
     );
 
     await expect(
       createDataforseoClient(customer).aiSearch.trackingTaskPost(input),
-    ).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
 
-    expect(recordTrialSpendMock).not.toHaveBeenCalled();
+    expect(settleTrialMock).toHaveBeenCalledWith(0);
   });
 });
 
@@ -251,7 +248,7 @@ describe("readsTaskPostBatch", () => {
     },
   };
 
-  it("checks the summed estimate once and records the billed calls once", async () => {
+  it("holds the summed estimate once and keeps the unanswered call charged", async () => {
     vi.mocked(postSerpReadTasks)
       .mockResolvedValueOnce(billed)
       .mockRejectedValueOnce(
@@ -268,13 +265,12 @@ describe("readsTaskPostBatch", () => {
       "rejected",
       "fulfilled",
     ]);
-    expect(assertTrialBudgetMock).toHaveBeenCalledExactlyOnceWith(
+    expect(reserveTrialSpendMock).toHaveBeenCalledExactlyOnceWith(
       "org_123",
       3 * dataforseoPricing.serp.readsTaskPost(input),
     );
-    expect(recordTrialSpendMock).toHaveBeenCalledExactlyOnceWith(
-      "org_123",
-      0.002,
+    expect(settleTrialMock).toHaveBeenCalledExactlyOnceWith(
+      0.002 + dataforseoPricing.serp.readsTaskPost(input),
     );
   });
 });

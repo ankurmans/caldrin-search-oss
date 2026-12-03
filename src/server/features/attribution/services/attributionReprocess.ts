@@ -30,12 +30,20 @@ export async function reprocessAttribution(
   return drainAttribution(projectId, options.budget ?? 200);
 }
 
-/** Continues any project's queued events; used by the scheduled drain. */
+/**
+ * Continues any project's queued events; used by the scheduled drain. A project
+ * whose drain fails keeps its queue and does not hold up the others.
+ */
 export async function drainPendingProjects(budgetPerProject = 200) {
   let processed = 0;
-  for (const projectId of await ledger.projectsWithPending())
-    processed += (await drainAttribution(projectId, budgetPerProject))
-      .processed;
+  for (const projectId of await ledger.projectsWithPending()) {
+    try {
+      processed += (await drainAttribution(projectId, budgetPerProject))
+        .processed;
+    } catch (error) {
+      console.error(`Attribution drain failed for project ${projectId}`, error);
+    }
+  }
   return processed;
 }
 

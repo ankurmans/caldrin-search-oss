@@ -64,13 +64,16 @@ export async function sendMagicLinkEmail(
   const codeHtml = code
     ? `<p>Or enter this code on the sign-in page:</p><p style="font-size:24px;font-weight:600;letter-spacing:4px">${code}</p>`
     : "";
+  const terms = code
+    ? "The link and code work once and expire in 10 minutes. If you didn't ask for them, ignore this email."
+    : "The link works once and expires in 10 minutes. If you didn't ask for it, ignore this email.";
   await sendSesEmail({
     to: email,
     subject: code
       ? `${code} is your Caldrin Search sign-in code`
       : "Your Caldrin Search sign-in link",
-    text: `Sign in to Caldrin Search: ${url}${codeText}\n\nThe link and code work once and expire in 10 minutes. If you didn't ask for them, ignore this email.`,
-    html: `<p>Sign in to Caldrin Search:</p><p><a href="${url}">Sign in</a></p>${codeHtml}<p>The link and code work once and expire in 10 minutes. If you didn't ask for them, ignore this email.</p>`,
+    text: `Sign in to Caldrin Search: ${url}${codeText}\n\n${terms}`,
+    html: `<p>Sign in to Caldrin Search:</p><p><a href="${url}">Sign in</a></p>${codeHtml}<p>${terms}</p>`,
   });
 }
 

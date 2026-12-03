@@ -1,6 +1,7 @@
 import { authenticateAttributionKey } from "@/server/features/attribution/services/attributionKeys";
 import { ingestBrowserEvents } from "@/server/features/attribution/services/attributionApiIngest";
 import { browserBatchSchema } from "@/types/schemas/attribution";
+import { readBodyCapped } from "@/server/lib/audit/html-response";
 import {
   allowRequest,
   CORS_HEADERS,
@@ -27,8 +28,8 @@ export async function handleAttributionCollect(
     });
   if (declaresTooLarge(request, MAX_BODY_BYTES))
     return new Response("Too large", { status: 413, headers: CORS_HEADERS });
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES)
+  const text = await readBodyCapped(request, MAX_BODY_BYTES);
+  if (text === null)
     return new Response("Too large", { status: 413, headers: CORS_HEADERS });
   let json: unknown;
   try {

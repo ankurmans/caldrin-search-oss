@@ -115,7 +115,15 @@ export async function searchLocalPoints(
           : Promise.reject(outcome.reason);
       return saved.catch((error: unknown) => {
         console.warn(`[local-seo] point ${point.id} failed:`, error);
-        return repo.failPoint(point.id, SEARCH_FAILED);
+        // Without provider details, this is our own "add your key" message.
+        const missingKey =
+          error instanceof AppError &&
+          error.code === "DATAFORSEO_AUTH_FAILED" &&
+          !error.details;
+        return repo.failPoint(
+          point.id,
+          missingKey ? error.message : SEARCH_FAILED,
+        );
       });
     }),
   );

@@ -34,28 +34,37 @@ export async function issueTeamInvitation(
   await requirePlatformSeat(context.organizationId, data.role);
   await consumeInvitationSendBudget(context.organizationId, data.email);
 
-  const invitation = await getAuth()
-    .api.createInvitation({
+  // Bind the invitation to the request's resolved org, not the session's
+  // active-organization hint, which can be stale after a switch.
+  const body = {
+    email: data.email,
+    role: data.role,
+    resend,
+    organizationId: context.organizationId,
+  };
+  const create = () =>
+    getAuth()
+      .api.createInvitation({ headers: getRequest().headers, body })
+      .catch((error: unknown) => {
+        // The invite dialog shows this one inline, next to the email.
+        if (
+          error instanceof APIError &&
+          error.body?.code === "USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION"
+        ) {
+          throw new AppError("CONFLICT");
+        }
+        throw error;
+      });
+  let invitation = await create();
+  // A resend only extends the pending invitation and keeps its role, so a
+  // changed role needs a new one.
+  if (invitation.role !== data.role) {
+    await getAuth().api.cancelInvitation({
       headers: getRequest().headers,
-      body: {
-        email: data.email,
-        role: data.role,
-        resend,
-        // Bind the invitation to the request's resolved org, not the session's
-        // active-organization hint, which can be stale after a switch.
-        organizationId: context.organizationId,
-      },
-    })
-    .catch((error: unknown) => {
-      // The invite dialog shows this one inline, next to the email.
-      if (
-        error instanceof APIError &&
-        error.body?.code === "USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION"
-      ) {
-        throw new AppError("CONFLICT");
-      }
-      throw error;
+      body: { invitationId: invitation.id },
     });
+    invitation = await create();
+  }
 
   await setInvitationProjects(
     context.organizationId,

@@ -44,6 +44,7 @@ vi.mock(
   }),
 );
 vi.mock("./pgStep", () => ({
+  workspaceStep: (step: unknown) => step,
   pgStep: (
     _step: unknown,
     name: string,

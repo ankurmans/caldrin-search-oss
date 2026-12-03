@@ -366,15 +366,21 @@ export default {
       } catch (err) {
         console.error("[cron] Cloudflare crawler sync failed:", err);
       }
-      // Attribution events that are still waiting to be turned into
-      // conversions and credits are worked through, and old page views pruned.
+      // Old attribution page views and refusals are pruned, then events still
+      // waiting to be turned into conversions and credits are worked through.
+      // Pruning goes first so a drain that runs out of limits cannot skip it,
+      // and each has its own catch so neither failure stops the other.
       try {
-        const { drainPendingProjects, pruneAttribution } =
+        const { pruneAttribution } =
           await import("@/server/features/attribution/services/attributionReprocess");
-        await withPgClient(async () => {
-          await drainPendingProjects();
-          await pruneAttribution();
-        });
+        await withPgClient(() => pruneAttribution());
+      } catch (err) {
+        console.error("[cron] Attribution prune failed:", err);
+      }
+      try {
+        const { drainPendingProjects } =
+          await import("@/server/features/attribution/services/attributionReprocess");
+        await withPgClient(() => drainPendingProjects());
       } catch (err) {
         console.error("[cron] Attribution drain failed:", err);
       }

@@ -6,7 +6,7 @@ import {
   type WorkflowEvent,
   type WorkflowStep,
 } from "cloudflare:workers";
-import { pgStep } from "./pgStep";
+import { pgStep, workspaceStep } from "./pgStep";
 import {
   collectAiLiveBatch,
   collectAiModelBatch,
@@ -133,8 +133,13 @@ export class AiVisibilityWorkflow extends WorkflowEntrypoint<
       }
       return;
     }
-    return runInWorkspace(payload.customer.organizationId, () =>
-      this.runScoped(payload, engineStep, event.timestamp),
+    const { organizationId } = payload.customer;
+    return runInWorkspace(organizationId, () =>
+      this.runScoped(
+        payload,
+        workspaceStep(engineStep, organizationId),
+        event.timestamp,
+      ),
     );
   }
 
@@ -157,22 +162,21 @@ export class AiVisibilityWorkflow extends WorkflowEntrypoint<
           ),
       );
     const { runId, customer, walletFunded } = payload;
-    // Workflow step callbacks get a fresh execution context. Scope credentials
-    // inside each callback and require the run's own unsettled reservation.
-    const withProvider = <T>(fn: () => Promise<T>) =>
-      runInWorkspace(customer.organizationId, async () => {
-        if (!walletFunded) return fn();
-        const hold = await walletRunReservation(runId);
-        if (
-          !hold ||
-          hold.organizationId !== customer.organizationId ||
-          hold.charged !== null ||
-          hold.expiresAt <= new Date().toISOString()
-        ) {
-          throw new Error("No active wallet reservation for this AI check.");
-        }
-        return withAiWallet(hold, fn);
-      });
+    // A wallet-funded step must hold the run's own unsettled reservation,
+    // checked inside each callback.
+    const withProvider = async <T>(fn: () => Promise<T>) => {
+      if (!walletFunded) return fn();
+      const hold = await walletRunReservation(runId);
+      if (
+        !hold ||
+        hold.organizationId !== customer.organizationId ||
+        hold.charged !== null ||
+        hold.expiresAt <= new Date().toISOString()
+      ) {
+        throw new Error("No active wallet reservation for this AI check.");
+      }
+      return withAiWallet(hold, fn);
+    };
     let pending: AiPendingTask[] = [];
     const queue = (posted: AiPendingTask[]) => {
       pending.push(...posted);

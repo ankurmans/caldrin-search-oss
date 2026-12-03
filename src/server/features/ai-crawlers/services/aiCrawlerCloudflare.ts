@@ -228,8 +228,18 @@ export async function syncCloudflareCrawlerHits(
   }
 }
 
+// Only people who see all projects (allowed === null) may borrow another
+// project's token: the borrower's project domain picks which zone it reads,
+// which may be one their own projects never held.
+async function borrowableConnection(
+  projectId: string,
+  allowed: string[] | null,
+) {
+  return allowed ? null : repo.findWorkspaceCloudflare(projectId);
+}
+
 async function reusableToken(projectId: string, allowed: string[] | null) {
-  const other = await repo.findWorkspaceCloudflare(projectId, allowed);
+  const other = await borrowableConnection(projectId, allowed);
   return other ? openSecret(other.sealedToken) : null;
 }
 
@@ -238,7 +248,7 @@ export async function reusableCloudflareZone(
   projectId: string,
   allowed: string[] | null,
 ) {
-  const other = await repo.findWorkspaceCloudflare(projectId, allowed);
+  const other = await borrowableConnection(projectId, allowed);
   return other?.zoneName ?? null;
 }
 
@@ -254,6 +264,7 @@ export async function connectCloudflare(
 ) {
   // Without a pasted token, reuse the one another project in the workspace
   // already connected, so one token set up for several sites is entered once.
+  // Project-limited callers paste their own (see borrowableConnection).
   const token = pasted?.trim()
     ? pasted.trim()
     : await reusableToken(projectId, allowedProjectIds);

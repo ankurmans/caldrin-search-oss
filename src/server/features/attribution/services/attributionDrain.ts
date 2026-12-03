@@ -97,7 +97,8 @@ async function deriveEvent(
   identifiers: { type: IdentifierType; value: string }[],
 ) {
   // Test and bot traffic stays in the ledger, where the health view counts it.
-  if (event.isTest || event.isBot || event.eventType === "page_view") return;
+  if (event.isTest || event.isBot || event.eventType === "page_view")
+    return false;
 
   const identity = await resolveIdentity(
     ctx.projectId,
@@ -232,6 +233,7 @@ async function deriveEvent(
   await recompute(ctx, [...new Set(identity.merged.map((m) => m.to))]);
   if (touchSubjects.size)
     await recompute(ctx, [...touchSubjects], event.occurredAt);
+  return true;
 }
 
 /**
@@ -255,11 +257,17 @@ export async function drainAttribution(projectId: string, budget = 100) {
     if (type) list.push({ type, value: row.value });
     identifiers.set(row.eventId, list);
   }
+  const finished: string[] = [];
   for (const item of queue) {
     const event = byId.get(item.eventId);
-    if (event) await deriveEvent(ctx, event, identifiers.get(event.id) ?? []);
+    const derived =
+      event && (await deriveEvent(ctx, event, identifiers.get(event.id) ?? []));
+    finished.push(item.eventId);
+    // Saved as each derivation ends, so a later failure does not repeat it.
+    // Events that needed no work ride along rather than costing a query each.
+    if (derived) await ledger.clearPending(finished.splice(0));
   }
-  await ledger.clearPending(queue.map((q) => q.eventId));
+  await ledger.clearPending(finished);
   return {
     processed: queue.length,
     remaining: await ledger.countPending(projectId),

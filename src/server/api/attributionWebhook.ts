@@ -2,6 +2,7 @@ import {
   handlePolarDelivery,
   handleStripeDelivery,
 } from "@/server/features/attribution/services/attributionConnectors";
+import { readBodyCapped } from "@/server/lib/audit/html-response";
 import { declaresTooLarge } from "./attributionHttp";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -28,9 +29,8 @@ export async function handleAttributionWebhook(
     });
   if (declaresTooLarge(request, MAX_BODY_BYTES))
     return new Response("Too large", { status: 413 });
-  const body = await request.text();
-  if (body.length > MAX_BODY_BYTES)
-    return new Response("Too large", { status: 413 });
+  const body = await readBodyCapped(request, MAX_BODY_BYTES);
+  if (body === null) return new Response("Too large", { status: 413 });
   const result =
     kind === "stripe"
       ? await handleStripeDelivery(

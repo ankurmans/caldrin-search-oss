@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContentRepository } from "../repositories/ContentRepository";
 import { resetDatabase } from "./contentTestDb";
 import { connectLive, scope } from "./shopifyChangeTestSupport";
+import { signOAuthState } from "../shopify/shopifyOAuthState";
 import { handleShopifyWebhook } from "./shopifyWebhooks";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
@@ -16,7 +17,7 @@ vi.mock("@/server/lib/secret-box", () => ({
 }));
 
 const SECRET = "app-secret";
-const BODY = '{"shop_domain":"live-shop.myshopify.com"}';
+const bodyFor = (shop: string | null) => JSON.stringify({ shop_domain: shop });
 
 async function sign(body: string) {
   const key = await crypto.subtle.importKey(
@@ -51,9 +52,10 @@ afterEach(() => vi.unstubAllEnvs());
 describe("shopify webhooks", () => {
   it("drops the stored tokens when the app is uninstalled", async () => {
     const shopDomain = await connectedShop();
+    const rawBody = bodyFor(shopDomain);
     const result = await handleShopifyWebhook({
-      rawBody: BODY,
-      hmac: await sign(BODY),
+      rawBody,
+      hmac: await sign(rawBody),
       topic: "app/uninstalled",
       shopDomain,
     });
@@ -64,9 +66,43 @@ describe("shopify webhooks", () => {
   it("ignores a request whose signature does not match", async () => {
     const shopDomain = await connectedShop();
     const result = await handleShopifyWebhook({
-      rawBody: BODY,
+      rawBody: bodyFor(shopDomain),
       hmac: await sign("another body"),
       topic: "app/uninstalled",
+      shopDomain,
+    });
+    expect(result.status).toBe(401);
+    expect(
+      await ContentRepository.getConnection(scope.projectId),
+    ).not.toBeNull();
+  });
+
+  it("keeps a store that the signed body does not name", async () => {
+    const shopDomain = await connectedShop();
+    const rawBody = bodyFor("someone-else.myshopify.com");
+    const result = await handleShopifyWebhook({
+      rawBody,
+      hmac: await sign(rawBody),
+      topic: "shop/redact",
+      shopDomain,
+    });
+    expect(result.status).toBe(400);
+    expect(
+      await ContentRepository.getConnection(scope.projectId),
+    ).not.toBeNull();
+  });
+
+  it("does not accept an OAuth state's signature as a webhook signature", async () => {
+    const shopDomain = await connectedShop();
+    const state = await signOAuthState(
+      { projectId: "other", userId: "other", shopDomain: "mine.myshopify.com" },
+      SECRET,
+    );
+    const [body, signature] = state.split(".");
+    const result = await handleShopifyWebhook({
+      rawBody: `caldrin-shopify-oauth-state\n${body}`,
+      hmac: Buffer.from(signature, "hex").toString("base64"),
+      topic: "shop/redact",
       shopDomain,
     });
     expect(result.status).toBe(401);

@@ -88,16 +88,17 @@ async function recentCounts(credentials: Credentials) {
   return counts;
 }
 
-/** The key another project this person may open already connected, if any. */
+/**
+ * The key another project in the workspace connected, if any. Only people who
+ * see all projects (allowed === null) may borrow it: the borrower picks which
+ * PostHog project it reads, which may be one their own projects never held.
+ */
 async function workspaceCredentials(
   projectId: string,
   allowed: string[] | null,
 ) {
-  const found = await repo.findWorkspaceConnector(
-    projectId,
-    POSTHOG_SOURCE,
-    allowed,
-  );
+  if (allowed) return null;
+  const found = await repo.findWorkspaceConnector(projectId, POSTHOG_SOURCE);
   if (!found) return null;
   const plain = await openSecret(found.sealedSecret);
   const parsed = posthogCredentialsSchema.safeParse(
@@ -121,9 +122,9 @@ export async function reusablePosthogKey(
 
 /**
  * Stores the connection only after PostHog accepts the key, and says what it
- * can see. Without a pasted key it reuses the one another project the person
- * may open connected (with that key's region), so a personal key that covers
- * several PostHog projects is entered once.
+ * can see. Without a pasted key, someone who sees all projects reuses the one
+ * another project connected (with that key's region), so a personal key that
+ * covers several PostHog projects is entered once.
  */
 export async function createPosthogConnector(
   projectId: string,

@@ -109,6 +109,32 @@ describe("attribution HTTP endpoints", () => {
     expect(second).toMatchObject({ accepted: 0, duplicate: 1 });
   });
 
+  it("keeps one batch and a bounded number of refusals a day however often the public key is used", async () => {
+    const { key } = await rotateAttributionKey("project", "public");
+    const events = Array.from({ length: 20 }, (_, i) => ({
+      id: `e${i}`,
+      type: "page_view",
+      vid: "v",
+      url: "https://elsewhere.test/",
+    }));
+
+    for (let i = 0; i < 60; i++)
+      await handleAttributionCollect(
+        post("/api/attribution/collect", { k: key, events }),
+      );
+
+    const { rows } = await testDb.client.execute(
+      `SELECT (SELECT count(*) FROM attribution_import_batches) AS batches,
+              (SELECT count(*) FROM attribution_rejections) AS rejections,
+              (SELECT rejected FROM attribution_ingest_counters) AS counted`,
+    );
+    expect(rows[0]).toMatchObject({
+      batches: 1,
+      rejections: 1000,
+      counted: 1200,
+    });
+  });
+
   it("serves a tracker that parses as JavaScript", () => {
     expect(() => new Script(TRACKER_SCRIPT)).not.toThrow();
   });

@@ -26,8 +26,7 @@ export interface SealedCrawlerAccess {
   expiresAt: string | null;
 }
 
-// A key used only for these signatures. The audit worker that replays them
-// crawls untrusted sites, so it must not hold BETTER_AUTH_SECRET.
+// A key used only for these signatures, separate from BETTER_AUTH_SECRET.
 async function readEncryptionKey(): Promise<string | null> {
   const secret = (await getOptionalEnvValue("CRAWLER_ACCESS_SECRET"))?.trim();
   return secret && secret.length >= MIN_BETTER_AUTH_SECRET_LENGTH

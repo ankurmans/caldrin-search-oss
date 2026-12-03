@@ -1,4 +1,5 @@
 import { recordCrawlerHit } from "@/server/features/ai-crawlers/services/aiCrawlerIngest";
+import { readBodyCapped } from "@/server/lib/audit/html-response";
 import { crawlerEventSchema } from "@/types/schemas/ai-crawlers";
 
 const MAX_BODY_BYTES = 4096;
@@ -18,9 +19,8 @@ export async function handleCrawlerEvent(request: Request): Promise<Response> {
     .get("authorization")
     ?.match(/^Bearer (\S+)$/)?.[1];
   if (!key) return new Response("Unauthorized", { status: 401 });
-  const body = await request.text();
-  if (body.length > MAX_BODY_BYTES)
-    return new Response("Too large", { status: 413 });
+  const body = await readBodyCapped(request, MAX_BODY_BYTES);
+  if (body === null) return new Response("Too large", { status: 413 });
   let json: unknown;
   try {
     json = JSON.parse(body);

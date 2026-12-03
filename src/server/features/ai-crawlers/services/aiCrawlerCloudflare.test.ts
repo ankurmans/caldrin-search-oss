@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AiCrawlerRepository as repo } from "../repositories/AiCrawlerRepository";
-import { syncCloudflareCrawlerHits } from "./aiCrawlerCloudflare";
+import {
+  connectCloudflare,
+  reusableCloudflareZone,
+  syncCloudflareCrawlerHits,
+} from "./aiCrawlerCloudflare";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
 vi.mock("@/server/lib/secret-box", () => ({
@@ -14,6 +18,7 @@ vi.mock("../repositories/AiCrawlerRepository", () => ({
     replaceDay: vi.fn(),
     markCloudflareSync: vi.fn(),
     getProjectDomain: vi.fn(),
+    findWorkspaceCloudflare: vi.fn(),
   },
 }));
 
@@ -32,6 +37,10 @@ const group = (
 });
 
 beforeEach(() => {
+  vi.mocked(repo.findWorkspaceCloudflare).mockResolvedValue({
+    sealedToken: "sealed",
+    zoneName: "other.com",
+  });
   vi.mocked(repo.getProjectDomain).mockResolvedValue("pepys.co");
   vi.mocked(repo.getCloudflare).mockResolvedValue({
     projectId: "p",
@@ -107,5 +116,22 @@ describe("Cloudflare crawler sync", () => {
       at: expect.any(String) as unknown,
       error: "not authorized",
     });
+  });
+});
+
+describe("reusing a Cloudflare token", () => {
+  it("makes a project-limited teammate paste a token rather than aim a borrowed one", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(
+      await connectCloudflare("p", undefined, ["p", "other"]),
+    ).toMatchObject({
+      connected: false,
+      reason: "Paste a Cloudflare API token to connect.",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await reusableCloudflareZone("p", ["p", "other"])).toBeNull();
+    expect(await reusableCloudflareZone("p", null)).toBe("other.com");
   });
 });

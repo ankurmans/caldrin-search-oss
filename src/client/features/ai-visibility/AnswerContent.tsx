@@ -160,7 +160,7 @@ function AnswerEvidence({
               ) : (
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
-                  components={ANSWER_COMPONENTS}
+                  components={MARKDOWN_COMPONENTS}
                 >
                   {answer.answerMarkdown}
                 </ReactMarkdown>
@@ -203,12 +203,3 @@ function AnswerEvidence({
     </div>
   );
 }
-
-const ANSWER_COMPONENTS = {
-  ...MARKDOWN_COMPONENTS,
-  img: ({ alt }: { alt?: string }) => (
-    <span className="text-muted-foreground">
-      {alt ? `[Image: ${alt}]` : "[Image]"}
-    </span>
-  ),
-};

@@ -48,13 +48,16 @@ export function truncateToBytes(text: string, maxBytes: number) {
     : new TextDecoder().decode(bytes.subarray(0, maxBytes));
 }
 
-/** Read a response body up to maxBytes; null when the body exceeds it. */
+/**
+ * Read a request or response body up to maxBytes; null when the body exceeds
+ * it, with the rest left unread.
+ */
 export async function readBodyCapped(
-  response: Response,
+  message: Pick<Response, "body">,
   maxBytes: number,
 ): Promise<string | null> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
+  if (!message.body) return "";
+  const reader = message.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {

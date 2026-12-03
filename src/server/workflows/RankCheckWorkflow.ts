@@ -6,7 +6,6 @@ import {
 } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { withPgClient } from "@/db";
-import { assertTrialBudget } from "@/server/features/workspace/trial";
 import type { CustomerContext } from "@/server/lib/customer-context";
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 import { failRunIfActive } from "@/server/features/rank-tracking/services/rankCheckRunGuards";
@@ -16,10 +15,11 @@ import {
   retryRankChecks,
 } from "@/server/workflows/rankCheckRetries";
 import { resolveRunGotoUrls } from "@/server/workflows/rankCheckGotoUrls";
-import { pgStep } from "@/server/workflows/pgStep";
+import { assertRankCheckAdmitted } from "@/server/workflows/rankCheckAdmission";
+import { pgStep, workspaceStep } from "@/server/workflows/pgStep";
 import { createDataforseoClient } from "@/server/lib/dataforseo";
 import { captureServerEvent } from "@/server/lib/posthog";
-import { AppError, describeError } from "@/server/lib/errors";
+import { describeError } from "@/server/lib/errors";
 import { creditsToUsd } from "@/shared/credits";
 import {
   estimateRankCheckCredits,
@@ -96,19 +96,10 @@ async function prepareRankCheckKeywords(input: {
     );
   }
 
-  // A trial workspace needs budget for the full check before it starts. The
-  // estimate is the worst case, so it covers every read.
-  try {
-    await assertTrialBudget(
-      input.billingCustomer.organizationId,
-      creditsToUsd(costCredits),
-    );
-  } catch (error) {
-    // The code alone, so the run's saved error shows the trial card.
-    if (error instanceof AppError && error.code === "TRIAL_ENDED")
-      throw new NonRetryableError("TRIAL_ENDED");
-    throw error;
-  }
+  await assertRankCheckAdmitted(
+    input.billingCustomer.organizationId,
+    creditsToUsd(costCredits),
+  );
 
   await RankTrackingRepository.updateRun(input.runId, {
     keywordsTotal: trackingKeywords.length,
@@ -307,9 +298,10 @@ export class RankCheckWorkflow extends WorkflowEntrypoint<
     // Scope a per-request Postgres client for this workflow invocation (no-op in
     // D1 mode). The socket is reclaimed when the invocation ends, so there is
     // nothing to tear down here.
+    const { organizationId } = event.payload.billingCustomer;
     return withPgClient(() =>
-      runInWorkspace(event.payload.billingCustomer.organizationId, () =>
-        this.runScoped(event, step),
+      runInWorkspace(organizationId, () =>
+        this.runScoped(event, workspaceStep(step, organizationId)),
       ),
     );
   }

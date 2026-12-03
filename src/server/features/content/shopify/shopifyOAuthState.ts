@@ -3,12 +3,18 @@ import { constantTimeEqual, hmacHex } from "./shopifyOAuth";
 
 // The `state` sent to Shopify and read back on the callback. It is stateless:
 // a signed payload binding the project, the person who started the connect and
-// the shop, with an expiry. The signing key is a server secret, so it cannot
-// be forged or edited. Domain-separated from Shopify's own callback HMAC,
-// which uses the same app secret over different text.
+// the shop, with an expiry. The signing key is derived from a server secret, so
+// it cannot be forged or edited. A webhook signs any bytes with the app secret
+// itself, so a state signed with that same key would pass as a webhook.
 
 const STATE_TTL_MS = 10 * 60_000;
 const DOMAIN = "caldrin-shopify-oauth-state\n";
+
+const sign = async (secret: string, body: string) =>
+  hmacHex(
+    await hmacHex(secret, "caldrin-shopify-oauth-state-key"),
+    DOMAIN + body,
+  );
 
 const claimsSchema = z.object({
   p: z.string(),
@@ -49,7 +55,7 @@ export async function signOAuthState(
       n: crypto.randomUUID(),
     }),
   );
-  return `${body}.${await hmacHex(secret, DOMAIN + body)}`;
+  return `${body}.${await sign(secret, body)}`;
 }
 
 // null for anything that is not a state this server signed and that has not
@@ -61,7 +67,7 @@ export async function verifyOAuthState(
 ): Promise<StateClaims | null> {
   const [body, signature, extra] = (state ?? "").split(".");
   if (!body || !signature || extra !== undefined) return null;
-  if (!constantTimeEqual(await hmacHex(secret, DOMAIN + body), signature)) {
+  if (!constantTimeEqual(await sign(secret, body), signature)) {
     return null;
   }
   try {

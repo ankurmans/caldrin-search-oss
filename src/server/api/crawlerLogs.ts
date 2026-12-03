@@ -1,4 +1,5 @@
 import { recordCrawlerLog } from "@/server/features/ai-crawlers/services/aiCrawlerIngest";
+import { readBodyCapped } from "@/server/lib/audit/html-response";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -20,9 +21,8 @@ export async function handleCrawlerLog(request: Request): Promise<Response> {
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > MAX_BODY_BYTES)
     return new Response("Too large", { status: 413 });
-  const body = await request.text();
-  if (body.length > MAX_BODY_BYTES)
-    return new Response("Too large", { status: 413 });
+  const body = await readBodyCapped(request, MAX_BODY_BYTES);
+  if (body === null) return new Response("Too large", { status: 413 });
   const result = await recordCrawlerLog(key, body);
   if (!result) return new Response("Unauthorized", { status: 401 });
   return Response.json(result);

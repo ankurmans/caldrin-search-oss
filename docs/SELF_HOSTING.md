@@ -30,9 +30,10 @@ pnpm build
 pnpm exec wrangler deploy --config dist/caldrin_search_audit_byok_preview/wrangler.json
 pnpm exec wrangler deploy --config dist/server/wrangler.json
 pnpm exec wrangler secret put BETTER_AUTH_SECRET --config dist/server/wrangler.json
+pnpm exec wrangler secret put BETTER_AUTH_SECRET --config dist/caldrin_search_audit_byok_preview/wrangler.json
 ```
 
-`BETTER_AUTH_SECRET` is at least 32 random characters. Set it before the first request.
+`BETTER_AUTH_SECRET` is at least 32 random characters. Give both Workers the same value and set it before the first request. The audit engine needs it to open the provider keys saved in Settings.
 
 ## 4. First run
 
@@ -40,7 +41,7 @@ Open your hostname; the first visitor creates the administrator, so do this your
 
 ## Upgrading
 
-Pull the new release, run the migrations command from step 3, build and deploy again. Migrations are forward-only; export your data before upgrading.
+Pull the new release, run the migrations command from step 3, build and deploy again. Migrations are forward-only; export your data before upgrading. If the audit engine does not have `BETTER_AUTH_SECRET` yet, set it as in step 3, with the value the app already uses.
 
 ## Notes
 

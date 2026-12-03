@@ -1,4 +1,4 @@
-import { and, eq, gte, lt, ne, sql, inArray } from "drizzle-orm";
+import { and, eq, gte, lt, ne, sql } from "drizzle-orm";
 import { chunk } from "remeda";
 import {
   aiCrawlerCloudflare,
@@ -135,14 +135,8 @@ const getCloudflare = async (projectId: string) =>
       .limit(1)
   )[0] ?? null;
 
-/**
- * Another project in the same workspace that already connected Cloudflare,
- * among those the caller may open (null = all of them).
- */
-const findWorkspaceCloudflare = async (
-  projectId: string,
-  allowedProjectIds: string[] | null,
-) => {
+/** Another project in the same workspace that already connected Cloudflare. */
+const findWorkspaceCloudflare = async (projectId: string) => {
   const [self] = await db
     .select({ organizationId: projects.organizationId })
     .from(projects)
@@ -162,9 +156,6 @@ const findWorkspaceCloudflare = async (
           and(
             eq(projects.organizationId, self.organizationId),
             ne(aiCrawlerCloudflare.projectId, projectId),
-            allowedProjectIds
-              ? inArray(aiCrawlerCloudflare.projectId, allowedProjectIds)
-              : undefined,
           ),
         )
         .limit(1)

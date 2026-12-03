@@ -1,7 +1,4 @@
-import {
-  assertTrialBudget,
-  recordTrialSpend,
-} from "@/server/features/workspace/trial";
+import { reserveTrialSpend } from "@/server/features/workspace/trial";
 import type { CustomerContext } from "@/server/lib/customer-context";
 import {
   DataforseoChargedTaskError,
@@ -299,20 +296,11 @@ export function createDataforseoClient(customer: CustomerContext) {
       ),
       // Posts up to 100 tracked prompts for one engine. DataForSEO bills
       // task_post, so the post is where a trial workspace is charged.
-      trackingTaskPost: async (
-        input: Parameters<typeof postAiTrackingTasks>[0],
-      ) => {
-        await assertTrialBudget(
-          customer.organizationId,
-          dataforseoPricing.aiSearch.trackingTaskPost(input),
-        );
-        const response = await postAiTrackingTasks(input);
-        await recordTrialSpend(
-          customer.organizationId,
-          response.billing.costUsd,
-        );
-        return response.data;
-      },
+      trackingTaskPost: meter(
+        customer,
+        postAiTrackingTasks,
+        dataforseoPricing.aiSearch.trackingTaskPost,
+      ),
       // A manual run's live answers, metered as one batch (see
       // meterDataforseoCalls). Resolves per call, in order.
       trackingLiveBatch: (
@@ -329,9 +317,9 @@ export function createDataforseoClient(customer: CustomerContext) {
 
 /**
  * The one seam every DataForSEO charge passes through. A trial workspace's
- * estimate is checked against its budget first, and what DataForSEO really
- * charged is added to it afterwards; any other workspace runs unmetered.
- * Resolves per call, in order.
+ * estimate is held against its budget first, then replaced by what DataForSEO
+ * really charged (or kept for a call that may have been billed without saying
+ * so); any other workspace runs unmetered. Resolves per call, in order.
  */
 async function meterDataforseoCalls<T>(
   customer: CustomerContext,
@@ -340,21 +328,30 @@ async function meterDataforseoCalls<T>(
   onBilled?: (costUsd: number) => Promise<unknown>,
 ): Promise<PromiseSettledResult<T>[]> {
   if (executes.length === 0) return [];
-  await assertTrialBudget(
+  const settleTrial = await reserveTrialSpend(
     customer.organizationId,
     estimatesUsd.reduce((sum, usd) => sum + usd, 0),
   );
 
   let chargedUsd = 0;
+  // Estimates of calls that may have been billed with no receipt.
+  let unknownUsd = 0;
   const results = await Promise.allSettled(
-    executes.map(async (execute) => {
+    executes.map(async (execute, index) => {
       try {
         const result = await execute();
         chargedUsd += result.billing.costUsd;
         return result.data;
       } catch (error) {
-        // Transport / auth / upstream failure: nothing was billed.
-        if (!(error instanceof DataforseoChargedTaskError)) throw error;
+        if (!(error instanceof DataforseoChargedTaskError)) {
+          // A refusal bills nothing; a lost or unreadable reply may.
+          if (
+            !(error instanceof AppError) ||
+            error.code === "UPSTREAM_UNAVAILABLE"
+          )
+            unknownUsd += estimatesUsd[index];
+          throw error;
+        }
         // A malformed request (DataForSEO "Invalid Field: ...") that
         // DataForSEO did not bill returns no value to the customer. If
         // DataForSEO still billed us (costUsd > 0), the spend still counts.
@@ -373,7 +370,7 @@ async function meterDataforseoCalls<T>(
       }
     }),
   );
-  await recordTrialSpend(customer.organizationId, chargedUsd);
+  await settleTrial(chargedUsd + unknownUsd);
   if (chargedUsd > 0 && onBilled) await onBilled(chargedUsd);
   return results;
 }

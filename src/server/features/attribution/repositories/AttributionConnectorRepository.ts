@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { attributionConnectors, projects } from "@/db/schema";
 
@@ -48,12 +48,8 @@ const recordFailure = (id: string, at: string, reason: string) =>
     })
     .where(eq(attributionConnectors.id, id));
 
-/** The newest connector of a kind in another project of the same workspace that the caller may open. */
-const findWorkspaceConnector = async (
-  projectId: string,
-  kind: string,
-  allowedProjectIds: string[] | null,
-) => {
+/** The newest connector of a kind in another project of the same workspace. */
+const findWorkspaceConnector = async (projectId: string, kind: string) => {
   const self = await one(
     db
       .select({ organizationId: projects.organizationId })
@@ -75,9 +71,6 @@ const findWorkspaceConnector = async (
           eq(projects.organizationId, self.organizationId),
           eq(attributionConnectors.kind, kind),
           ne(attributionConnectors.projectId, projectId),
-          allowedProjectIds
-            ? inArray(attributionConnectors.projectId, allowedProjectIds)
-            : undefined,
         ),
       )
       .orderBy(desc(attributionConnectors.createdAt))

@@ -10,9 +10,13 @@ import {
 import { loadExperimentPage } from "@/server/features/ai-perception/services/experimentPageLoad";
 import { ProjectContextService } from "@/server/features/project-context/services/ProjectContextService";
 import { SpendService } from "@/server/features/spend/services/SpendService";
+import {
+  isTrialRefusal,
+  meterModelCall,
+} from "@/server/features/workspace/researchSpend";
+import { assertTrialBudget } from "@/server/features/workspace/trial";
 import type { CustomerContext } from "@/server/lib/customer-context";
 import { dataforseoPricing } from "@/server/lib/dataforseo/pricing";
-import { llmCostUsd } from "@/server/lib/llmCost";
 import {
   buildChatAgentModel,
   requireOpenRouterAccess,
@@ -162,12 +166,16 @@ export async function writeEditorialDraft(
       "This project has reached its daily AI draft limit.",
     );
 
-  const access = await requireOpenRouterAccess().catch(() => {
+  // Checked before the paid search; the key itself is read again for the model
+  // call, in case the trial ends in between.
+  await requireOpenRouterAccess().catch(() => {
     throw new ContentRefusal(
       "Add an AI provider key in Settings to write with AI.",
     );
   });
   const { draftUsd } = estimateEditorialDraft(input.query, project);
+  // Before the paid search, so a trial that cannot afford the draft pays nothing.
+  await assertTrialBudget(scope.organizationId, draftUsd);
   await SpendService.assertWithinLimits(scope, {
     estimatedUsd: draftUsd,
     provider: "llm",
@@ -259,35 +267,44 @@ export async function writeEditorialDraft(
       return id ? [id] : [];
     }),
   );
-  const result = await generateText({
-    model: buildChatAgentModel(access, undefined, "smart"),
-    output: Output.object({ schema: llmDraftSchema }),
-    maxOutputTokens: 6000,
-    maxRetries: 0,
-    abortSignal: AbortSignal.timeout(90_000),
-    system: SYSTEM,
-    prompt: JSON.stringify({
-      readerQuestion: input.query,
-      guidance: input.guidance,
-      existingDraft: sanitizeHtml(input.bodyHtml).slice(0, 24_000),
-      opportunity: asset.briefMarkdown.slice(0, 6000),
-      relatedSearches: evidence
-        .filter((item) => item.label === "Reported search")
-        .slice(0, 12)
-        .map((item) => item.value),
-      voice: brandNotes(brand).slice(0, 7000),
-      confirmedFacts: merchantFacts(brand).slice(0, 4000),
-      internal,
-      external,
-      readPages,
-      images,
-    }),
-  }).catch(() => {
+  const { result, costUsd } = await meterModelCall(
+    scope.organizationId,
+    draftUsd,
+    async () =>
+      generateText({
+        model: buildChatAgentModel(
+          await requireOpenRouterAccess(),
+          undefined,
+          "smart",
+        ),
+        output: Output.object({ schema: llmDraftSchema }),
+        maxOutputTokens: 6000,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(90_000),
+        system: SYSTEM,
+        prompt: JSON.stringify({
+          readerQuestion: input.query,
+          guidance: input.guidance,
+          existingDraft: sanitizeHtml(input.bodyHtml).slice(0, 24_000),
+          opportunity: asset.briefMarkdown.slice(0, 6000),
+          relatedSearches: evidence
+            .filter((item) => item.label === "Reported search")
+            .slice(0, 12)
+            .map((item) => item.value),
+          voice: brandNotes(brand).slice(0, 7000),
+          confirmedFacts: merchantFacts(brand).slice(0, 4000),
+          internal,
+          external,
+          readPages,
+          images,
+        }),
+      }),
+  ).catch((error: unknown) => {
+    if (isTrialRefusal(error)) throw error;
     throw new ContentRefusal(
       "The AI provider could not write this draft. Check the provider connection and try again.",
     );
   });
-  const costUsd = llmCostUsd(result);
   await Promise.all([
     SpendService.recordCost(scope, {
       provider: "llm",

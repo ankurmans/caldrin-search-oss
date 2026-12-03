@@ -5,6 +5,9 @@ import { createSimulatedShop } from "../shopify/simulatedShop";
 import { generateLlmDraft } from "./llmDraft";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
+vi.mock("@/server/features/workspace/trial", () => ({
+  reserveTrialSpend: async () => async () => {},
+}));
 
 const { generateText } = vi.hoisted(() => ({ generateText: vi.fn() }));
 
@@ -48,22 +51,31 @@ describe("AI draft prompt", () => {
       store,
     );
 
-    await generateLlmDraft(brief, store, {
-      brandName: "Tough Trucks",
-      sections: [
-        section("writing_preferences", "Plain and direct. Never say seamless."),
-        section("current_goal", "Double signups by Q4."),
-      ],
-      customSections: [
-        {
-          slug: "merchant-facts",
-          title: "Merchant facts",
-          content: "- Mongoose ATV Quad age: 8 and up",
-          updatedAt: "2026-11-19",
-          updatedBy: "user",
-        },
-      ],
-    });
+    const spend = { organizationId: "o", estimatedUsd: 0.15 };
+    await generateLlmDraft(
+      brief,
+      store,
+      {
+        brandName: "Tough Trucks",
+        sections: [
+          section(
+            "writing_preferences",
+            "Plain and direct. Never say seamless.",
+          ),
+          section("current_goal", "Double signups by Q4."),
+        ],
+        customSections: [
+          {
+            slug: "merchant-facts",
+            title: "Merchant facts",
+            content: "- Mongoose ATV Quad age: 8 and up",
+            updatedAt: "2026-11-19",
+            updatedBy: "user",
+          },
+        ],
+      },
+      spend,
+    );
 
     const { prompt } = z
       .object({ prompt: z.string() })

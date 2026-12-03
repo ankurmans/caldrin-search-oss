@@ -2,10 +2,13 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import { SpendService } from "@/server/features/spend/services/SpendService";
 import {
+  isTrialRefusal,
+  meterModelCall,
+} from "@/server/features/workspace/researchSpend";
+import {
   buildChatAgentModel,
   requireOpenRouterAccess,
 } from "@/server/lib/openrouter";
-import { llmCostUsd } from "@/server/lib/llmCost";
 import { PROSE_MAX_CHARS } from "@/types/schemas/projectContext";
 import { ContentRefusal } from "../rules/contentRefusal";
 import { renderArticleState } from "../rules/articleDiff";
@@ -92,26 +95,32 @@ export async function draftBrandVoiceGuide(scope: Scope) {
   let guide: string;
   let costUsd = 0;
   try {
-    const result = await generateText({
-      model: buildChatAgentModel(
-        await requireOpenRouterAccess(),
-        undefined,
-        "smart",
-      ),
-      output: Output.object({ schema: guideSchema }),
-      // Reasoning tokens count against the limit; the article writer needs the
-      // same headroom, and a small cap returns no output at all.
-      maxOutputTokens: 6000,
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(90_000),
-      system: SYSTEM,
-      prompt: samples
-        .map((text, i) => `Article ${i + 1}:\n${text}`)
-        .join("\n\n---\n\n"),
-    });
-    guide = result.output.guide.slice(0, PROSE_MAX_CHARS);
-    costUsd = llmCostUsd(result);
+    const metered = await meterModelCall(
+      scope.organizationId,
+      estimate.estimatedUsd,
+      async () =>
+        generateText({
+          model: buildChatAgentModel(
+            await requireOpenRouterAccess(),
+            undefined,
+            "smart",
+          ),
+          output: Output.object({ schema: guideSchema }),
+          // Reasoning tokens count against the limit; the article writer needs the
+          // same headroom, and a small cap returns no output at all.
+          maxOutputTokens: 6000,
+          maxRetries: 1,
+          abortSignal: AbortSignal.timeout(90_000),
+          system: SYSTEM,
+          prompt: samples
+            .map((text, i) => `Article ${i + 1}:\n${text}`)
+            .join("\n\n---\n\n"),
+        }),
+    );
+    costUsd = metered.costUsd;
+    guide = metered.result.output.guide.slice(0, PROSE_MAX_CHARS);
   } catch (error) {
+    if (isTrialRefusal(error)) throw error;
     const detail = error instanceof Error ? error.message.slice(0, 200) : "";
     throw new ContentRefusal(
       error instanceof Error && error.message.includes("AI provider")

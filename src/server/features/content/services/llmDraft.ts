@@ -4,7 +4,10 @@ import {
   buildChatAgentModel,
   requireOpenRouterAccess,
 } from "@/server/lib/openrouter";
-import { llmCostUsd } from "@/server/lib/llmCost";
+import {
+  isTrialRefusal,
+  meterModelCall,
+} from "@/server/features/workspace/researchSpend";
 import type { ProjectContextService } from "@/server/features/project-context/services/ProjectContextService";
 import type { ProjectContextSectionKey } from "@/types/schemas/projectContext";
 import type { ContentBrief } from "../rules/briefBuilder";
@@ -102,26 +105,30 @@ export async function generateLlmDraft(
   brief: ContentBrief,
   store: StoreSnapshot,
   brand: BrandNotes,
+  spend: { organizationId: string; estimatedUsd: number },
 ): Promise<LlmDraftResult> {
   try {
-    const result = await generateText({
-      model: buildChatAgentModel(
-        await requireOpenRouterAccess(),
-        undefined,
-        "smart",
-      ),
-      output: Output.object({ schema: llmDraftSchema }),
-      maxOutputTokens: 6000,
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(90_000),
-      system: SYSTEM,
-      prompt: `Brief:\n${brief.markdown}\n\nStore data (JSON):\n${storeFacts(brief, store)}\n\nBrand notes:\n${brandNotes(brand)}\n\nMerchant facts (confirmed by the store owner; use as given):\n${merchantFacts(brand)}`,
-    });
-    return {
-      draft: result.output,
-      costUsd: llmCostUsd(result),
-    };
+    const { result, costUsd } = await meterModelCall(
+      spend.organizationId,
+      spend.estimatedUsd,
+      async () =>
+        generateText({
+          model: buildChatAgentModel(
+            await requireOpenRouterAccess(),
+            undefined,
+            "smart",
+          ),
+          output: Output.object({ schema: llmDraftSchema }),
+          maxOutputTokens: 6000,
+          maxRetries: 1,
+          abortSignal: AbortSignal.timeout(90_000),
+          system: SYSTEM,
+          prompt: `Brief:\n${brief.markdown}\n\nStore data (JSON):\n${storeFacts(brief, store)}\n\nBrand notes:\n${brandNotes(brand)}\n\nMerchant facts (confirmed by the store owner; use as given):\n${merchantFacts(brand)}`,
+        }),
+    );
+    return { draft: result.output, costUsd };
   } catch (error) {
+    if (isTrialRefusal(error)) throw error;
     throw new ContentRefusal(
       error instanceof Error && error.message.includes("AI provider")
         ? error.message

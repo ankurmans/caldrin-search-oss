@@ -22,7 +22,7 @@ import type { AuditConfig } from "@/server/lib/audit/types";
 import { captureServerError, captureServerEvent } from "@/server/lib/posthog";
 import { runAuditPhases } from "@/server/workflows/siteAuditWorkflowPhases";
 import { resolveAuditStart } from "@/server/workflows/siteAuditStart";
-import { pgStep } from "@/server/workflows/pgStep";
+import { pgStep, workspaceStep } from "@/server/workflows/pgStep";
 import { DB_STEP, START_URL_STEP } from "@/server/workflows/auditStepConfigs";
 import type { RenderUsage } from "@/shared/audit-rendering";
 import { describeError } from "@/server/lib/errors";
@@ -49,9 +49,10 @@ export class SiteAuditWorkflow extends WorkflowEntrypoint<Env, AuditParams> {
     // Scope a per-request Postgres client for this workflow invocation (no-op in
     // D1 mode). The socket is reclaimed when the invocation ends, so there is
     // nothing to tear down here.
+    const { organizationId } = event.payload.billingCustomer;
     return withPgClient(() =>
-      runInWorkspace(event.payload.billingCustomer.organizationId, () =>
-        this.runScoped(event, step),
+      runInWorkspace(organizationId, () =>
+        this.runScoped(event, workspaceStep(step, organizationId)),
       ),
     );
   }

@@ -43,7 +43,7 @@ declare namespace Cloudflare {
     BETTER_AUTH_SECRET?: string;
     BETTER_AUTH_URL?: string;
     // Encrypts saved Shopify crawler signatures. Kept separate from
-    // BETTER_AUTH_SECRET so the audit worker never holds the auth secret.
+    // BETTER_AUTH_SECRET, so rotating one leaves the other's values readable.
     CRAWLER_ACCESS_SECRET?: string;
     // Private Ed25519 JWK that signs site audit requests (Web Bot Auth). Unset
     // sends unsigned requests.

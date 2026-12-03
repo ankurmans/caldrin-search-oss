@@ -1,6 +1,6 @@
 import { usesAiWallet } from "@/server/lib/ai-wallet-scope";
 import { env } from "cloudflare:workers";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { workspaceSettings } from "@/db/schema";
 import { AppError } from "@/server/lib/errors";
@@ -13,6 +13,10 @@ const DEFAULT_TRIAL_BUDGET_USD = 2;
 
 // A trial this close to its budget is over: nothing useful fits in the rest.
 const TRIAL_END_MARGIN_USD = 0.05;
+
+// Postgres stores the spend as a four-byte float, so sums that should land
+// exactly on the budget can come out a hair over it.
+const ROUNDING_USD = 0.0001;
 
 function trialBudgetUsd(): number {
   const value = Number(getEnvValueSync(env, "TRIAL_BUDGET_USD")?.trim());
@@ -62,12 +66,67 @@ export async function assertTrialBudget(
   )
     return;
   const spentUsd = await readSpentUsd(organizationId);
-  if (spentUsd + estimatedUsd > trialBudgetUsd()) {
-    throw new AppError(
-      "TRIAL_ENDED",
-      "This is more than your free test run covers.",
-    );
+  if (spentUsd + estimatedUsd > trialBudgetUsd()) throw trialRefusal();
+}
+
+function trialRefusal() {
+  return new AppError(
+    "TRIAL_ENDED",
+    "This is more than your free test run covers.",
+  );
+}
+
+async function endTrialIfSpent(organizationId: string, spentUsd: number) {
+  if (spentUsd >= trialBudgetUsd() - TRIAL_END_MARGIN_USD) {
+    await setWorkspaceMode(organizationId, "byok");
   }
+}
+
+const settleNothing = async () => {};
+
+/**
+ * Call before spending the deployment's keys. Holds the estimate against a
+ * trial's budget in one statement, so calls running at once cannot all pass on
+ * the same balance. Call the returned function once with what was really spent:
+ * 0 when nothing was billed, the estimate when that is unknown. A workspace
+ * that is not on trial holds nothing.
+ */
+export async function reserveTrialSpend(
+  organizationId: string,
+  estimatedUsd: number,
+): Promise<(actualUsd: number) => Promise<void>> {
+  if (
+    usesAiWallet(organizationId) ||
+    (await getWorkspaceMode(organizationId)) !== "trial"
+  )
+    return settleNothing;
+  const spent = workspaceSettings.trialSpentUsd;
+  const [held] = await db
+    .update(workspaceSettings)
+    .set({ trialSpentUsd: sql`${spent} + ${estimatedUsd}` })
+    .where(
+      and(
+        eq(workspaceSettings.organizationId, organizationId),
+        eq(workspaceSettings.mode, "trial"),
+        lte(sql`${spent} + ${estimatedUsd}`, trialBudgetUsd() + ROUNDING_USD),
+      ),
+    )
+    .returning({ spent });
+  if (!held) {
+    // The cached mode can be stale: the workspace may have just upgraded.
+    const mode = await getWorkspaceMode(organizationId, { fresh: true });
+    if (mode === "cloud") return settleNothing;
+    throw trialRefusal();
+  }
+  return async (actualUsd) => {
+    const [row] = await db
+      .update(workspaceSettings)
+      .set({ trialSpentUsd: sql`${spent} + ${actualUsd - estimatedUsd}` })
+      .where(eq(workspaceSettings.organizationId, organizationId))
+      .returning({ spent, mode: workspaceSettings.mode });
+    if (actualUsd > 0 && row?.mode === "trial")
+      await endTrialIfSpent(organizationId, row.spent);
+  };
 }
 
 /** Adds what a trial workspace actually spent; ends the trial when it is used up. */
@@ -91,7 +150,5 @@ export async function recordTrialSpend(
       ),
     )
     .returning({ spent: workspaceSettings.trialSpentUsd });
-  if (row && row.spent >= trialBudgetUsd() - TRIAL_END_MARGIN_USD) {
-    await setWorkspaceMode(organizationId, "byok");
-  }
+  if (row) await endTrialIfSpent(organizationId, row.spent);
 }

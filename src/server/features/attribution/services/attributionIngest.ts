@@ -18,6 +18,10 @@ const DEFAULT_DAILY_LIMIT = 200_000;
 // Anyone can send with the public tracker key, so it may not use the whole
 // day's budget: the rest stays free for server events and signed webhooks.
 const TRACKER_SHARE = 0.8;
+// For the same reason the tracker shares one batch a day, and its refusals stop
+// being stored once the day's refusal count reaches this. They are still counted.
+const TRACKER_STORED_REJECTIONS = 1000;
+const STORED_REJECTIONS_PER_CALL = 50;
 
 export type NormalizedEvent = {
   sourceSystem: string;
@@ -158,7 +162,12 @@ export async function ingestNormalized(
   const now = new Date();
   const ingestedAt = now.toISOString();
   const day = ingestedAt.slice(0, 10);
-  const batchId = batch.batchId ?? crypto.randomUUID();
+  const isTracker = batch.sourceSystem === "tracker";
+  const batchId =
+    batch.batchId ??
+    (isTracker
+      ? await shortId(projectId, "tracker-batch", day)
+      : crypto.randomUUID());
   await ledger.insertBatch({
     id: batchId,
     projectId,
@@ -230,9 +239,15 @@ export async function ingestNormalized(
     duplicate,
     rejected: rejections.length,
   });
-  if (rejections.length)
+  const keep = isTracker
+    ? Math.min(
+        STORED_REJECTIONS_PER_CALL,
+        Math.max(0, TRACKER_STORED_REJECTIONS - (used?.rejected ?? 0)),
+      )
+    : STORED_REJECTIONS_PER_CALL;
+  if (rejections.length && keep)
     await ledger.insertRejections(
-      rejections.slice(0, 50).map((r) => ({
+      rejections.slice(0, keep).map((r) => ({
         id: crypto.randomUUID(),
         projectId,
         importBatchId: batchId,
