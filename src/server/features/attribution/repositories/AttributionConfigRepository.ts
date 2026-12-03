@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attributionBrands,
@@ -6,6 +6,7 @@ import {
   attributionProperties,
   attributionSettings,
   attributionSourceRules,
+  projects,
 } from "@/db/schema";
 
 const one = async <T>(rows: Promise<T[]>) => (await rows)[0] ?? null;
@@ -128,12 +129,14 @@ const insertKey = (row: typeof attributionKeys.$inferInsert) =>
 const findKey = (keyHash: string) =>
   one(
     db
-      .select()
+      .select(getTableColumns(attributionKeys))
       .from(attributionKeys)
+      .innerJoin(projects, eq(projects.id, attributionKeys.projectId))
       .where(
         and(
           eq(attributionKeys.keyHash, keyHash),
           isNull(attributionKeys.revokedAt),
+          isNull(projects.archivedAt),
         ),
       )
       .limit(1),

@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { z } from "zod";
 import { SamChat } from "@/client/features/sam/SamChat";
+import { getSamSwitch } from "@/serverFunctions/samAccess";
 
 const samSearchSchema = z.object({
   // Active session id. Omitted until a session is selected/created.
@@ -9,6 +10,10 @@ const samSearchSchema = z.object({
 
 export const Route = createFileRoute("/_app/p/$projectId/sam")({
   validateSearch: samSearchSchema,
+  beforeLoad: async ({ params }) => {
+    const { on } = await getSamSwitch({ data: params });
+    if (!on) throw redirect({ to: "/p/$projectId", params });
+  },
   component: SamRoute,
 });
 

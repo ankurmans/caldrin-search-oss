@@ -7,6 +7,10 @@ import {
   listAttributionConnectors,
 } from "./attributionConnectors";
 import { importAttributionCsv } from "./attributionImport";
+import {
+  authenticateAttributionKey,
+  rotateAttributionKey,
+} from "./attributionKeys";
 import { getAttributionOverview } from "./attributionReports";
 
 const { testDb } = await vi.hoisted(async () => {
@@ -140,6 +144,30 @@ describe("Stripe webhook", () => {
       "SELECT count(*) AS n FROM attribution_events",
     );
     expect(Number(rows.rows[0]?.n)).toBe(0);
+  });
+
+  it("acknowledges but ignores deliveries and rejects write keys once the project is archived", async () => {
+    const { key } = await rotateAttributionKey("project", "secret");
+    await testDb.client.execute(
+      "UPDATE projects SET archived_at = current_timestamp WHERE id = 'project'",
+    );
+    const body = charge("ch_4");
+
+    const delivery = await handleStripeDelivery(
+      connectorId,
+      body,
+      await sign(body),
+    );
+
+    expect(delivery).toEqual({
+      status: 200,
+      body: { ignored: "project archived" },
+    });
+    const rows = await testDb.client.execute(
+      "SELECT count(*) AS n FROM attribution_events",
+    );
+    expect(Number(rows.rows[0]?.n)).toBe(0);
+    expect(await authenticateAttributionKey(key, "secret")).toBeNull();
   });
 
   it("treats a test-mode charge as a test event that never reaches a report", async () => {

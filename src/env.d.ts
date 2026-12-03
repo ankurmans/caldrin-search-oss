@@ -41,6 +41,11 @@ declare namespace Cloudflare {
     POSTHOG_PUBLIC_KEY?: string;
     POSTHOG_HOST?: string;
     BETTER_AUTH_SECRET?: string;
+    // Seals provider keys and connection secrets saved in the database
+    // (src/server/lib/secret-box.ts). Unset falls back to BETTER_AUTH_SECRET.
+    // PREVIOUS opens older values while they move to a replaced key.
+    SECRETS_ENCRYPTION_KEY?: string;
+    SECRETS_ENCRYPTION_KEY_PREVIOUS?: string;
     BETTER_AUTH_URL?: string;
     // Encrypts saved Shopify crawler signatures. Kept separate from
     // BETTER_AUTH_SECRET, so rotating one leaves the other's values readable.
@@ -67,6 +72,8 @@ declare namespace Cloudflare {
     // "true" lets anyone sign up with Google or a magic link, each into a
     // private bring-your-own-key workspace. Password sign-up stays invite-only.
     OPEN_SIGNUP?: string;
+    // "true" turns on the in-app chat (SAM). Off when unset.
+    SAM_ENABLED?: string;
     GOOGLE_MAPS_API_KEY?: string;
 
     // Cloudflare Turnstile — captcha on open sign-up. Secret verifies tokens

@@ -102,6 +102,9 @@ const MAY_NAME_SEALED_FIELDS = [
   "src/server/features/content/services/shopifyConnection.ts",
   // Asserts the OAuth callback stores the token sealed; it never returns it.
   "src/server/features/content/services/shopifyOAuthConnect.test.ts",
+  // Re-encrypts the stored values in place; it returns nothing. Its test sets
+  // up the same columns.
+  "src/server/lib/resealStoredSecrets",
   "src/server/security/",
 ];
 

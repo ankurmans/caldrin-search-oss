@@ -228,6 +228,9 @@ async function handleAppRequest(
   }
 
   if (pathname.startsWith("/agents/")) {
+    // The chat is the only thing behind /agents/*, so this switches it off.
+    if (env.SAM_ENABLED !== "true")
+      return new Response("Not found", { status: 404 });
     return routeChatAgents(publicRequest, env);
   }
 
@@ -431,6 +434,11 @@ export default {
         const { runScheduledLocalChecks } =
           await import("@/server/features/local-seo/services/scheduledLocalChecks");
         await runScheduledLocalChecks();
+      }),
+      withPgClient(async () => {
+        const { resealStoredSecrets } =
+          await import("@/server/lib/resealStoredSecrets");
+        await resealStoredSecrets();
       }),
     ]);
     for (const result of checks)

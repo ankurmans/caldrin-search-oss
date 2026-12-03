@@ -1,4 +1,4 @@
-import { and, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, lt, ne, sql } from "drizzle-orm";
 import { chunk } from "remeda";
 import {
   aiCrawlerCloudflare,
@@ -33,7 +33,9 @@ const findKey = async (keyHash: string) =>
       })
       .from(aiCrawlerKeys)
       .innerJoin(projects, eq(projects.id, aiCrawlerKeys.projectId))
-      .where(eq(aiCrawlerKeys.keyHash, keyHash))
+      .where(
+        and(eq(aiCrawlerKeys.keyHash, keyHash), isNull(projects.archivedAt)),
+      )
       .limit(1)
   )[0] ?? null;
 
@@ -156,6 +158,7 @@ const findWorkspaceCloudflare = async (projectId: string) => {
           and(
             eq(projects.organizationId, self.organizationId),
             ne(aiCrawlerCloudflare.projectId, projectId),
+            isNull(projects.archivedAt),
           ),
         )
         .limit(1)
@@ -168,6 +171,8 @@ const listCloudflareProjectIds = async () =>
     await db
       .select({ projectId: aiCrawlerCloudflare.projectId })
       .from(aiCrawlerCloudflare)
+      .innerJoin(projects, eq(projects.id, aiCrawlerCloudflare.projectId))
+      .where(isNull(projects.archivedAt))
   ).map((row) => row.projectId);
 
 const saveCloudflare = (row: typeof aiCrawlerCloudflare.$inferInsert) =>

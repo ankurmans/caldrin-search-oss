@@ -92,6 +92,10 @@ async function handleDelivery(
   const connector = await repo.get(connectorId);
   if (!connector || connector.kind !== kind)
     return { status: 404, body: { error: "not_found" } };
+  // Acknowledged so the provider does not disable the endpoint, which a
+  // restored project would need again.
+  if (connector.projectArchivedAt)
+    return { status: 200, body: { ignored: "project archived" } };
   const now = new Date().toISOString();
   const secret = await openSecret(connector.sealedSecret);
   if (!secret) {

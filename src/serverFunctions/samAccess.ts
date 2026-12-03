@@ -17,6 +17,14 @@ const OPENROUTER_KEY_MISSING_MESSAGE =
 
 const projectScopedSchema = z.object({ projectId: z.string().min(1) });
 
+/** Whether the deployment has the in-app chat switched on. */
+export const getSamSwitch = createServerFn({ method: "GET" })
+  .middleware(requireProjectContext)
+  .validator(projectScopedSchema)
+  .handler(async () => ({
+    on: (await getWorkersEnv())?.SAM_ENABLED === "true",
+  }));
+
 type SamAccessStatus = {
   enabled: boolean;
   errorMessage: string | null;

@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { attributionConnectors, projects } from "@/db/schema";
 
@@ -16,8 +16,12 @@ const list = (projectId: string) =>
 const get = (id: string) =>
   one(
     db
-      .select()
+      .select({
+        ...getTableColumns(attributionConnectors),
+        projectArchivedAt: projects.archivedAt,
+      })
       .from(attributionConnectors)
+      .innerJoin(projects, eq(projects.id, attributionConnectors.projectId))
       .where(eq(attributionConnectors.id, id))
       .limit(1),
   );
@@ -71,6 +75,7 @@ const findWorkspaceConnector = async (projectId: string, kind: string) => {
           eq(projects.organizationId, self.organizationId),
           eq(attributionConnectors.kind, kind),
           ne(attributionConnectors.projectId, projectId),
+          isNull(projects.archivedAt),
         ),
       )
       .orderBy(desc(attributionConnectors.createdAt))

@@ -1,18 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getCrawlerActivity } from "./aiCrawlerActivity";
+import {
+  reusableCloudflareZone,
+  syncAllCloudflareCrawlerHits,
+} from "./aiCrawlerCloudflare";
 import { recordCrawlerHit, recordCrawlerLog } from "./aiCrawlerIngest";
 import { rotateCrawlerKey } from "./aiCrawlerKeys";
+import { AiCrawlerRepository } from "../repositories/AiCrawlerRepository";
+import { sealSecret } from "@/server/lib/secret-box";
 
 const { testDb } = await vi.hoisted(async () => {
   const { createAiVisibilityTestDb } =
     await import("../../ai-visibility/aiVisibilityTestDb");
   return { testDb: await createAiVisibilityTestDb() };
 });
-vi.mock("cloudflare:workers", () => ({ env: { DATABASE_PROVIDER: "d1" } }));
+vi.mock("cloudflare:workers", () => ({
+  env: { DATABASE_PROVIDER: "d1", BETTER_AUTH_SECRET: "test-secret" },
+}));
 vi.mock("@/db", () => ({ db: testDb.db }));
 
 const GPTBOT = "Mozilla/5.0 AppleWebKit/537.36 (compatible; GPTBot/1.2)";
 const BROWSER = "Mozilla/5.0 (Macintosh) Chrome/130.0 Safari/537.36";
+
+const archive = (id: string) =>
+  testDb.client.execute({
+    sql: "UPDATE projects SET archived_at = current_timestamp WHERE id = ?",
+    args: [id],
+  });
 
 describe("AI crawler visits", () => {
   beforeEach(async () => {
@@ -50,6 +64,42 @@ describe("AI crawler visits", () => {
     expect(activity.pathDiagnostics).toMatchObject([
       { path: "/pricing", visits: 2, errors: 1 },
     ]);
+  });
+
+  it("rejects the key of an archived project", async () => {
+    const { key } = await rotateCrawlerKey("project");
+    await archive("project");
+
+    expect(
+      await recordCrawlerHit(key, {
+        userAgent: GPTBOT,
+        path: "/",
+        status: 200,
+      }),
+    ).toBeNull();
+    expect(await recordCrawlerLog(key, "")).toBeNull();
+  });
+
+  it("neither syncs nor lends an archived project's Cloudflare token", async () => {
+    await testDb.client.execute(
+      "INSERT INTO projects (id, organization_id, name, domain) VALUES ('old', 'organization', 'Old', 'old.example')",
+    );
+    await AiCrawlerRepository.saveCloudflare({
+      projectId: "old",
+      sealedToken: await sealSecret("token"),
+      zoneId: "zone",
+      zoneName: "old.example",
+      createdAt: new Date().toISOString(),
+    });
+    await archive("old");
+    const fetchMock = vi.fn(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await syncAllCloudflareCrawlerHits();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await reusableCloudflareZone("project", null)).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it("stops accepting the old key once a new one is created", async () => {
