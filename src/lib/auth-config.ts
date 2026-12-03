@@ -11,16 +11,26 @@ export function createBaseAuthConfig(options?: {
 }) {
   return {
     ...baseAuthOptions,
-    // These list invitations, with the ids that accept them, to any member or
-    // to anyone signed in with an invited address. Where sign-up doesn't
-    // verify the email (password mode), a member could sign up as an invitee
-    // and accept an admin invitation. The team tab reads invitations through
-    // getTeam, which shows them only to members who can invite; server-side
-    // auth.api calls don't go through these routes.
+    // The organization routes list invitations, with the ids that accept them,
+    // to any member or to anyone signed in with an invited address. Where
+    // sign-up doesn't verify the email (password mode), a member could sign up
+    // as an invitee and accept an admin invitation. The team tab reads
+    // invitations through getTeam, which shows them only to members who can
+    // invite; server-side auth.api calls don't go through these routes.
     disabledPaths: [
       "/organization/get-full-organization",
       "/organization/list-invitations",
       "/organization/list-user-invitations",
+      // The email-OTP plugin is here only to check the code sent with a magic
+      // link. Its other routes are not used, so they stay off.
+      "/email-otp/send-verification-otp",
+      "/email-otp/check-verification-otp",
+      "/email-otp/verify-email",
+      "/email-otp/request-password-reset",
+      "/forget-password/email-otp",
+      "/email-otp/reset-password",
+      "/email-otp/request-email-change",
+      "/email-otp/change-email",
     ],
     advanced: {
       ipAddress: {

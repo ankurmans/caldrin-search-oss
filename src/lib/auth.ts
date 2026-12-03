@@ -321,9 +321,9 @@ function createAuth() {
                 await sendMagicLinkEmail(email, url, code);
               },
             }),
-            // Verifies the code in the same email as the link. The plugin's
-            // own send endpoints stay inert: codes are only ever created above,
-            // after the sign-in check, never on request.
+            // Verifies the code in the same email as the link. Codes are only
+            // created above, after the sign-in check: the plugin's routes that
+            // create them on request are blocked in auth-config.ts.
             emailOTP({
               expiresIn: SIGN_IN_CODE_TTL_SECONDS,
               async sendVerificationOTP() {},
