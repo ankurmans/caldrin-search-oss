@@ -75,7 +75,10 @@ export const listAttributionConnectorsFn = createServerFn({ method: "POST" })
   .validator(attributionProjectSchema)
   .handler(async ({ context }) => ({
     connectors: await listAttributionConnectors(context.projectId),
-    reusablePosthog: await reusablePosthogKey(context.projectId),
+    reusablePosthog: await reusablePosthogKey(
+      context.projectId,
+      context.allowedProjectIds ?? null,
+    ),
     webhookBase: `${getPublicOrigin(getRequest())}/api/attribution/webhooks/`,
   }));
 

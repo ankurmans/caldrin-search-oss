@@ -88,9 +88,16 @@ async function recentCounts(credentials: Credentials) {
   return counts;
 }
 
-/** The key another project in this workspace already connected, if any. */
-async function workspaceCredentials(projectId: string) {
-  const found = await repo.findWorkspaceConnector(projectId, POSTHOG_SOURCE);
+/** The key another project this person may open already connected, if any. */
+async function workspaceCredentials(
+  projectId: string,
+  allowed: string[] | null,
+) {
+  const found = await repo.findWorkspaceConnector(
+    projectId,
+    POSTHOG_SOURCE,
+    allowed,
+  );
   if (!found) return null;
   const plain = await openSecret(found.sealedSecret);
   const parsed = posthogCredentialsSchema.safeParse(
@@ -102,8 +109,11 @@ async function workspaceCredentials(projectId: string) {
 }
 
 /** Says where a key could be reused from. The key itself is never returned. */
-export async function reusablePosthogKey(projectId: string) {
-  const found = await workspaceCredentials(projectId);
+export async function reusablePosthogKey(
+  projectId: string,
+  allowed: string[] | null,
+) {
+  const found = await workspaceCredentials(projectId, allowed);
   return found
     ? { projectName: found.projectName, region: found.credentials.region }
     : null;
@@ -111,8 +121,8 @@ export async function reusablePosthogKey(projectId: string) {
 
 /**
  * Stores the connection only after PostHog accepts the key, and says what it
- * can see. Without a pasted key it reuses the one another project in the
- * workspace connected (with that key's region), so a personal key that covers
+ * can see. Without a pasted key it reuses the one another project the person
+ * may open connected (with that key's region), so a personal key that covers
  * several PostHog projects is entered once.
  */
 export async function createPosthogConnector(
@@ -120,12 +130,15 @@ export async function createPosthogConnector(
   input: { label: string; posthogProjectId: string } & Partial<
     Pick<Credentials, "region" | "apiKey">
   >,
+  allowed: string[] | null,
 ) {
   if ((await repo.list(projectId)).length >= MAX_CONNECTORS)
     throw new PosthogError(
       `A project can have up to ${MAX_CONNECTORS} connectors`,
     );
-  const reused = input.apiKey ? null : await workspaceCredentials(projectId);
+  const reused = input.apiKey
+    ? null
+    : await workspaceCredentials(projectId, allowed);
   if (!input.apiKey && !reused)
     throw new PosthogError("Paste a PostHog personal API key to connect.");
   const credentials = posthogCredentialsSchema.parse({

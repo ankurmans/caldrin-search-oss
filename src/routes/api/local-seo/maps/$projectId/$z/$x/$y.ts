@@ -1,4 +1,4 @@
-import { canAccessProject } from "@/lib/org-permissions";
+import { canAccessProject, isClientGuest } from "@/lib/org-permissions";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { resolveUserContextFromHeaders } from "@/middleware/ensure-user/resolve";
@@ -31,7 +31,10 @@ export const Route = createFileRoute("/api/local-seo/maps/$projectId/$z/$x/$y")(
             const context = await resolveUserContextFromHeaders(
               request.headers,
             );
-            if (!canAccessProject(context.allowedProjectIds, tile.projectId))
+            if (
+              isClientGuest(context.role) ||
+              !canAccessProject(context.allowedProjectIds, tile.projectId)
+            )
               throw new AppError("NOT_FOUND");
             const project = await ProjectRepository.getProjectForOrganization(
               tile.projectId,

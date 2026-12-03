@@ -47,7 +47,11 @@ export const createPosthogConnectorFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     requireOrgPermission(context, { integration: ["manage"] });
     const created = await withReason(() =>
-      createPosthogConnector(context.projectId, data),
+      createPosthogConnector(
+        context.projectId,
+        data,
+        context.allowedProjectIds ?? null,
+      ),
     );
     if (created.ok)
       await AuditLogService.recordUser(

@@ -1,3 +1,4 @@
+import { canAccessProject, isClientGuest } from "@/lib/org-permissions";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { resolveUserContextFromHeaders } from "@/middleware/ensure-user/resolve";
@@ -107,6 +108,11 @@ export async function handleAiVisibilityDownload(
   } catch {
     return new Response("Unauthorized", { status: 401 });
   }
+  if (
+    isClientGuest(auth.role) ||
+    !canAccessProject(auth.allowedProjectIds, projectId.data)
+  )
+    return new Response("Not found", { status: 404 });
   const project = await ProjectRepository.getProjectForOrganization(
     projectId.data,
     auth.organizationId,

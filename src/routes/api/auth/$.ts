@@ -1,5 +1,5 @@
 import { getActiveOrganizationId } from "@/lib/auth-session";
-import { isClientGuest } from "@/lib/org-permissions";
+import { roleSeesAllProjects } from "@/lib/org-permissions";
 import { AuthRepository } from "@/server/auth/repositories/AuthRepository";
 import { createFileRoute } from "@tanstack/react-router";
 import { env } from "cloudflare:workers";
@@ -27,7 +27,8 @@ async function canReadRoster(request: Request, url: URL) {
     session.user.id,
     organizationId,
   );
-  return !!membership && !isClientGuest(membership.role);
+  // People limited to some projects see only themselves in the team list.
+  return !!membership && roleSeesAllProjects(membership.role);
 }
 
 async function handleAuthRequest(request: Request) {

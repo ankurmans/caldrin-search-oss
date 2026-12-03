@@ -129,7 +129,7 @@ async function connect() {
   fetchMock.mockResolvedValueOnce(
     Response.json({ results: [["$pageview", 3]] }),
   );
-  return (await createPosthogConnector("project", credentials)).id;
+  return (await createPosthogConnector("project", credentials, null)).id;
 }
 const importRows = (id: string, dryRun: boolean) => {
   fetchMock.mockResolvedValueOnce(Response.json({ results: rows }));
@@ -202,9 +202,11 @@ describe("PostHog import", () => {
   it("sends the key only to PostHog's own host and never repeats it in an error", async () => {
     fetchMock.mockResolvedValueOnce(new Response("no", { status: 401 }));
 
-    const failure = await createPosthogConnector("project", credentials).catch(
-      (e: Error) => e,
-    );
+    const failure = await createPosthogConnector(
+      "project",
+      credentials,
+      null,
+    ).catch((e: Error) => e);
 
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toMatch(
       /^https:\/\/us\.posthog\.com\//,
@@ -235,17 +237,20 @@ describe("reusing a PostHog key", () => {
         ('outsider', 'other-org', 'Outsider', 'outsider.test');
     `);
 
-    expect(await reusablePosthogKey("sibling")).toEqual({
+    // Someone limited to the sibling cannot borrow the first project's key.
+    expect(await reusablePosthogKey("sibling", ["sibling"])).toBeNull();
+    expect(await reusablePosthogKey("sibling", null)).toEqual({
       projectName: "Caldrin Search",
       region: "us",
     });
-    expect(await reusablePosthogKey("outsider")).toBeNull();
+    expect(await reusablePosthogKey("outsider", null)).toBeNull();
 
     fetchMock.mockResolvedValueOnce(Response.json({ results: [] }));
-    await createPosthogConnector("sibling", {
-      label: "Second",
-      posthogProjectId: "700088",
-    });
+    await createPosthogConnector(
+      "sibling",
+      { label: "Second", posthogProjectId: "700088" },
+      null,
+    );
     expect(fetchMock).toHaveBeenLastCalledWith(
       "https://us.posthog.com/api/projects/700088/query/",
       expect.objectContaining({
@@ -255,10 +260,11 @@ describe("reusing a PostHog key", () => {
       }),
     );
     await expect(
-      createPosthogConnector("outsider", {
-        label: "No key",
-        posthogProjectId: "1",
-      }),
+      createPosthogConnector(
+        "outsider",
+        { label: "No key", posthogProjectId: "1" },
+        null,
+      ),
     ).rejects.toThrow("Paste a PostHog personal API key");
   });
 });
